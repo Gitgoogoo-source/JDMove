@@ -67,11 +67,11 @@ function extractSkuIdsInTab(o) {
 }
 
 /** 复用的采集标签页：打开地址、在页面里执行脚本（被频控/登录/商家账号拦截时抛出 CrawlHalt） */
-function createTab() {
+function createTab({ backgroundMode = true } = {}) {
   let tabId = null;
   return {
     async open(url) {
-      tabId = (await openInCollectTab(url)).id;
+      tabId = (await openInCollectTab(url, { active: !backgroundMode })).id;
     },
     async run(func, arg = {}, files = SHOP_FILES) {
       const tab = await chrome.tabs.get(tabId);
@@ -310,7 +310,7 @@ function summarize(results, spuCount) {
  */
 export async function crawlShop(input, opts = {}) {
   const ctl = createControl(opts);
-  const tab = createTab();
+  const tab = createTab({ backgroundMode: opts.backgroundMode !== false });
   try {
     const { shop, info } = await resolveShop(input, tab);
     await tab.open(buildShopSearchUrl(shop, 1));

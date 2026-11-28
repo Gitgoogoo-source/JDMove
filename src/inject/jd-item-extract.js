@@ -2,8 +2,9 @@
 // 页面结构经常改版，因此每项数据都有多套兜底策略；归一化在扩展侧完成。
 (() => {
   const NS = (window.__JDMOVE__ = window.__JDMOVE__ || {});
-  if (NS.extractItem && NS.extractPrice && NS.extractSkuIds && NS.extractSkuIdsWithTitles) return;
+  if (NS.extractItem && NS.extractPrice && NS.extractSkuIds && NS.extractSkuIdsWithTitles && NS.extractBgAware) return;
   NS.extractSkuIdsWithTitles = true;
+  NS.extractBgAware = true;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const text = (el) => (el ? (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() : '');
@@ -301,15 +302,35 @@
     return { state, images, skeleton, shelfLife: detailShelfLife(root || section) };
   }
 
-  // 详情区要等骨架进入视口才会加载：把骨架滚到视口中间并等待，超时仍未加载记为 not_loaded
-  async function waitForDetail(timeout = DETAIL_WAIT_MS) {
+  function triggerBgDetail(all = false) {
+    const bg = window.__JDMOVE_BG__;
+    if (bg && typeof bg.triggerDetailIntersection === 'function') {
+      bg.triggerDetailIntersection({ all });
+      return true;
+    }
+    return false;
+  }
+
+  // 详情区要等骨架进入视口才会加载：把骨架滚到视口中间并等待，超时仍未加载记为 not_loaded；
+  // 后台模式下 Chrome 暂停渲染管线，同时借助 jd-bg-hook 主动触发详情区对应的 IntersectionObserver。
+  async function waitForDetail(timeout = DETAIL_WAIT_MS, { background = false, forceTriggerAll = false } = {}) {
     const end = Date.now() + timeout;
     for (;;) {
       const snap = await detailSnapshot();
       if (snap.state !== NS.DETAIL_STATE.pending) return snap;
       if (Date.now() >= end) return { ...snap, state: NS.DETAIL_STATE.notLoaded };
       if (snap.skeleton) snap.skeleton.scrollIntoView({ block: 'center' });
+      if (background || document.visibilityState === 'hidden') triggerBgDetail(forceTriggerAll);
       await sleep(DETAIL_POLL_MS);
+    }
+  }
+
+  function jumpToDetailAnchor() {
+    const anchor = document.querySelector('.imgtext-ske') || document.getElementById('SPXQ-title');
+    if (anchor && typeof anchor.scrollIntoView === 'function') {
+      anchor.scrollIntoView({ block: 'center' });
+    } else {
+      window.scrollTo(0, Math.floor((document.documentElement.scrollHeight || 0) * 0.5));
     }
   }
 
@@ -358,8 +379,24 @@
     // 已下架的商品页不显示价格，不用等
     const offShelf = (fromBiz && fromBiz.offShelf) || '';
     const price = fromBiz && fromBiz.priceText ? fromBiz.priceText : offShelf ? priceText() : await waitForPrice();
-    if (opts.scrollDetail !== false) await scrollThrough();
-    const detail = await waitForDetail(opts.detailWaitMs == null ? DETAIL_WAIT_MS : opts.detailWaitMs);
+    const isBg = Boolean(opts.backgroundMode) || document.visibilityState === 'hidden';
+    const forceTriggerAll = Boolean(opts.forceTriggerAll);
+    if (opts.scrollDetail !== false) {
+      // 后台标签页里 setTimeout 会被 Chrome 限流到 1s/次：跳过逐屏循环滚动，改为直接定位详情骨架并触发懒加载钩子
+      if (isBg) {
+        jumpToDetailAnchor();
+        triggerBgDetail(forceTriggerAll);
+      } else {
+        await scrollThrough();
+      }
+    } else if (isBg) {
+      jumpToDetailAnchor();
+      triggerBgDetail(forceTriggerAll);
+    }
+    const detail = await waitForDetail(opts.detailWaitMs == null ? DETAIL_WAIT_MS : opts.detailWaitMs, {
+      background: isBg,
+      forceTriggerAll,
+    });
     window.scrollTo(0, 0);
     const shopName = (fromBiz && fromBiz.shopName) || text(first(['.contact .name', '.J-hove-wrap .name', '[class*="shop-name"]', '[class*="shopName"]']));
     const self = document.querySelector('.u-jd, [class*="self-operated"], [class*="ziying"]');

@@ -63,6 +63,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: #8a4b00;
 }
 
+.pause-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.pause-bar span { flex: 1 1 auto; }
 .batch-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #eef4ff; color: #1f3d7a; }
 .batch-bar span { flex: 1 1 auto; }
 

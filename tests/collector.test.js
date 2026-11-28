@@ -16,6 +16,7 @@ const notLoaded = { ...fixture, detailImages: [], detailState: 'not_loaded' };
 const empty = { ...fixture, detailImages: [], detailState: 'empty' };
 const parseFailed = { ...fixture, detailImages: [], detailState: 'parse_failed' };
 const opts = { scrollDetail: true, retryDelayMs: 1 };
+const fgOpts = { ...opts, backgroundMode: false };
 
 /** 页面依次返回 rawList 中的结果（最后一个重复），并记录每次调用的参数 */
 function pageSequence(rawList) {
@@ -44,11 +45,24 @@ test('bringTabToFront: 标签页已关闭时返回 false，不抛错', async () 
   assert.equal(await bringTabToFront(404), false);
 });
 
-test('collectUrl: 采集前先把采集窗口切到前台', async () => {
-  const { page } = pageSequence([loaded]);
+test('collectUrl: 默认后台静默采集，在后台打开标签页且不抢窗口焦点', async () => {
+  const { runs, page } = pageSequence([loaded]);
   const fake = installFakeChrome({ page });
   const res = await collectUrl(ITEM_URL, opts);
   assert.equal(res.status, 'ok');
+  const created = fake.calls.find((c) => c.op === 'tabs.create');
+  assert.equal(created.active, false, '后台模式应创建非激活标签页');
+  assert.ok(!fake.ops().includes('windows.update'), '后台模式不得把浏览器窗口拉到前台');
+  assert.equal(runs[0].backgroundMode, true);
+});
+
+test('collectUrl: 前台兼容模式（backgroundMode=false）采集前先把采集窗口切到前台', async () => {
+  const { page } = pageSequence([loaded]);
+  const fake = installFakeChrome({ page });
+  const res = await collectUrl(ITEM_URL, fgOpts);
+  assert.equal(res.status, 'ok');
+  const created = fake.calls.find((c) => c.op === 'tabs.create');
+  assert.equal(created.active, true);
   const focusAt = fake.calls.findIndex((c) => c.op === 'windows.update' && c.props.focused === true);
   const extractAt = fake.calls.findIndex(isExtract);
   assert.ok(focusAt >= 0, '应切换采集窗口到前台');
@@ -66,11 +80,24 @@ test('collectFromTab: 详情区一次就加载出来时不重试', async () => {
   assert.equal(res.product.detailImages.length, 13);
 });
 
-test('collectFromTab: 详情区没加载出来时切到前台再取一次', async () => {
+test('collectFromTab: 后台模式详情区没加载出来时不抢焦点，而是用 forceTriggerAll 重试一次', async () => {
   const { runs, page } = pageSequence([notLoaded, loaded]);
   const fake = installFakeChrome({ page });
   fake.seedTab({ id: 5, url: ITEM_URL });
   const res = await collectFromTab(5, opts);
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].scrollDetail, false);
+  assert.equal(runs[1].forceTriggerAll, true);
+  assert.ok(!fake.ops().includes('windows.update'), '后台模式重试也不应抢占前台焦点');
+  assert.deepEqual(res.warnings, []);
+  assert.equal(res.product.detailImages.length, 13);
+});
+
+test('collectFromTab: 前台兼容模式详情区没加载出来时切到前台再取一次', async () => {
+  const { runs, page } = pageSequence([notLoaded, loaded]);
+  const fake = installFakeChrome({ page });
+  fake.seedTab({ id: 5, url: ITEM_URL });
+  const res = await collectFromTab(5, fgOpts);
   assert.equal(runs.length, 2);
   // 第二次不再整页滚动，只把详情区滚到视口里等待
   assert.equal(runs[1].scrollDetail, false);

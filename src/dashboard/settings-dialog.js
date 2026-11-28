@@ -31,6 +31,7 @@ export async function editSettings(settings) {
   const f = {
     minDelay: num(s.collect.minDelaySec, { min: 3 }),
     maxDelay: num(s.collect.maxDelaySec, { min: 3 }),
+    backgroundMode: check(s.collect.backgroundMode, '后台静默采集（不把浏览器拉到最前端、不切走当前标签页，不影响使用电脑）'),
     scroll: check(s.collect.scrollDetail, '采集时滚动页面以加载详情图'),
     allVariants: check(s.collect.allVariants, '采集全部规格（各规格会使用当前页价格，发布前请逐个核对售价）'),
     prefix: h('input', { value: s.title.prefix }),
@@ -66,6 +67,7 @@ export async function editSettings(settings) {
         h('fieldset', {}, h('legend', {}, '采集'),
           h('div', { class: 'row2' }, field('每条最小间隔（秒）', f.minDelay), field('每条最大间隔（秒）', f.maxDelay)),
           h('small', { class: 'muted' }, '京东对频繁访问商品页会触发频控/验证。间隔越大越安全；触发后任务会自动暂停。'),
+          f.backgroundMode.node,
           f.scroll.node,
           f.allVariants.node),
         h('fieldset', {}, h('legend', {}, '标题'),
@@ -96,6 +98,7 @@ export async function editSettings(settings) {
     collect: {
       minDelaySec: Number(f.minDelay.value),
       maxDelaySec: Number(f.maxDelay.value),
+      backgroundMode: f.backgroundMode.box.checked,
       scrollDetail: f.scroll.box.checked,
       allVariants: f.allVariants.box.checked,
     },

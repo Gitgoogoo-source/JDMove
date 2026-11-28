@@ -13,7 +13,7 @@ export const ERP_RE = /^[\w.-]{1,50}$/;
 const MAX_UNIT_LENGTH = 10;
 
 export const DEFAULT_SETTINGS = Object.freeze({
-  collect: { minDelaySec: 8, maxDelaySec: 15, scrollDetail: true, allVariants: false },
+  collect: { minDelaySec: 8, maxDelaySec: 15, scrollDetail: true, allVariants: false, backgroundMode: true },
   title: { prefix: '', suffix: '', removeWords: ['京东自营', '自营', '京东超市'], maxLength: 60 },
   publish: {
     action: DEFAULT_PUBLISH_ACTION,
@@ -90,6 +90,7 @@ export function validateSettings(input) {
       maxDelaySec: maxDelay,
       scrollDetail: Boolean(v.collect.scrollDetail),
       allVariants: Boolean(v.collect.allVariants),
+      backgroundMode: Boolean(v.collect.backgroundMode),
     },
     title: {
       ...v.title,

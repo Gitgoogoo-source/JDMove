@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeChrome } from './helpers/fake-chrome.js';
-import { openWorkTab, navigateTab, closeTab, sleep, NAV_BLOCKED_MSG } from '../src/lib/chrome-env.js';
+import { openWorkTab, navigateTab, closeTab, sleep, NAV_BLOCKED_MSG, enableBgCollectHook, disableBgCollectHook, BG_HOOK_ID } from '../src/lib/chrome-env.js';
 import { CATEGORY_PAGE } from '../src/lib/category-search.js';
-import { closeCollectTab } from '../src/lib/collector.js';
+import { closeCollectTab, focusCollectTab } from '../src/lib/collector.js';
 
 const PUBLISH_URL = 'https://wares-jdm.jd.com/vcProductPublish/?bId=17519&categoryId=31403';
 const isDisarm = (c) => c.op === 'inject.func' && c.name === 'disarmBeforeUnloadInPage';
@@ -16,6 +16,39 @@ test('openWorkTab: 普通标签页直接开在当前窗口，不新建窗口', a
   const created = fake.calls.find((c) => c.op === 'tabs.create');
   assert.equal(created.windowId, 42);
   assert.equal(created.active, true);
+});
+
+test('openWorkTab: active=false 时在后台打开标签页、禁止自动休眠且不抢窗口焦点', async () => {
+  const fake = installFakeChrome({ currentWindowId: 42 });
+  const tab = await openWorkTab('https://item.jd.com/100035179134.html', { active: false });
+  assert.equal(tab.url, 'https://item.jd.com/100035179134.html');
+  const created = fake.calls.find((c) => c.op === 'tabs.create');
+  assert.equal(created.windowId, 42);
+  assert.equal(created.active, false);
+  assert.ok(fake.calls.some((c) => c.op === 'tabs.activate' && c.tabId === tab.id && c.props.autoDiscardable === false));
+  assert.ok(!fake.ops().includes('windows.update'));
+});
+
+test('enableBgCollectHook / disableBgCollectHook: 动态注册和卸载 document_start MAIN 世界脚本', async () => {
+  const fake = installFakeChrome();
+  assert.equal(await enableBgCollectHook(), true);
+  const reg = fake.registeredScripts.get(BG_HOOK_ID);
+  assert.ok(reg, '应注册后台采集钩子');
+  assert.equal(reg.runAt, 'document_start');
+  assert.equal(reg.world, 'MAIN');
+  assert.equal(reg.persistAcrossSessions, false);
+  await disableBgCollectHook();
+  assert.equal(fake.registeredScripts.has(BG_HOOK_ID), false);
+});
+
+test('focusCollectTab: 暂停时点按钮把后台采集标签页切到前台；标签页已关闭返回 false', async () => {
+  const fake = installFakeChrome();
+  assert.equal(await focusCollectTab(), false);
+  fake.seedTab({ id: 9, url: 'https://safe.jd.com/verify' });
+  await chrome.storage.session.set({ collectTabId: 9 });
+  assert.equal(await focusCollectTab(), true);
+  assert.ok(fake.calls.some((c) => c.op === 'tabs.activate' && c.tabId === 9 && c.props.active === true));
+  assert.ok(fake.calls.some((c) => c.op === 'windows.update' && c.props.focused === true));
 });
 
 test('navigateTab: 跳转前先屏蔽页面的“离开此网站？”', async () => {

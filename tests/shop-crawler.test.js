@@ -511,3 +511,13 @@ test('crawlShop: 展开 5 缩略图 SPU 时顺带读取其他规格名称，且�
   assert.equal(updates[1].titles['1000002'], '商品乙独立主标题');
   assert.equal(updates[2].titles['1000006'], '商品甲主标题（隐藏规格6）');
 });
+
+test('crawlShop: 默认在后台打开采集标签页（active=false），可显式切回前台模式', async () => {
+  const fakeBg = install(fakeShop({ modules: [{ total: 5, mode: 'url' }] }));
+  await crawlShop(SEARCH_URL, { delaySec: NO_DELAY });
+  assert.equal(fakeBg.calls.find((c) => c.op === 'tabs.create').active, false);
+
+  const fakeFg = install(fakeShop({ modules: [{ total: 5, mode: 'url' }] }));
+  await crawlShop(SEARCH_URL, { delaySec: NO_DELAY, backgroundMode: false });
+  assert.equal(fakeFg.calls.find((c) => c.op === 'tabs.create').active, true);
+});

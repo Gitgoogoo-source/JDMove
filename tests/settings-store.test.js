@@ -143,6 +143,12 @@ test('settings drop the removed incognito collection option', () => {
   assert.ok(!('useIncognito' in validateSettings(mergeSettings({ collect: { useIncognito: true } })).value.collect));
 });
 
+test('settings: 后台静默采集默认开启，旧配置合并自动启用，支持显式关闭', () => {
+  assert.equal(DEFAULT_SETTINGS.collect.backgroundMode, true);
+  assert.equal(mergeSettings({ collect: { minDelaySec: 10 } }).collect.backgroundMode, true);
+  assert.equal(validateSettings({ collect: { backgroundMode: false } }).value.collect.backgroundMode, false);
+});
+
 test('newItem creates a pending item', () => {
   const item = newItem('123');
   assert.equal(item.id, '123');

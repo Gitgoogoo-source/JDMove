@@ -15,6 +15,7 @@ import { importEdit } from '../shared/vc-import.js';
 import { extractSkuIds, b2bItemUrls } from '../shared/url-utils.js';
 import { parseShopInput } from '../shared/shop-url.js';
 import { itemRepo, settingsRepo, throttleRepo, masterRepo } from '../lib/chrome-env.js';
+import { focusCollectTab } from '../lib/collector.js';
 import { EDITED_NOTE, THROTTLE_KEY, editsEqual, pickRecollect } from '../shared/store.js';
 import { cateChangeNote } from '../shared/category-pick.js';
 import { PUBLISH_ACTIONS } from '../shared/settings.js';
@@ -103,7 +104,9 @@ function renderState() {
   const banner = $('#pauseBanner');
   const cooling = st.running ? '' : cooldownNotice(throttle, Date.now());
   banner.hidden = !st.pauseReason && !cooling;
-  banner.textContent = st.pauseReason ? `任务已暂停：${st.pauseReason}。${RESUME_HINTS[st.pausedMode] ?? RESUME_HINTS.collect}` : cooling;
+  $('#pauseText').textContent = st.pauseReason ? `任务已暂停：${st.pauseReason}。${RESUME_HINTS[st.pausedMode] ?? RESUME_HINTS.collect}` : cooling;
+  const canOpenCollectTab = Boolean(st.pauseReason && (st.pausedMode === 'collect' || st.pausedMode === 'shop'));
+  $('#btnFocusCollect').hidden = !canOpenCollectTab;
 }
 
 /** 冷却期内发布前确认；不在冷却期或用户确认继续时返回 true，取消时写日志 */
@@ -428,6 +431,10 @@ function bind() {
   $('#btnUpload').addEventListener('click', () => batchFlow.handleUpload());
   $('#btnSettings').addEventListener('click', handleSettings);
   $('#btnStop').addEventListener('click', () => runner.stop());
+  $('#btnFocusCollect').addEventListener('click', async () => {
+    const ok = await focusCollectTab();
+    if (!ok) appendLog('没有找到后台采集标签页（可能已被手动关闭）');
+  });
   $('#btnClearLog').addEventListener('click', () => {
     logLines = [];
     $('#log').textContent = '';

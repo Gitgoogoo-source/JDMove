@@ -160,3 +160,38 @@ test('extractSkuIds: 展开 SPU 时顺带返回主标题和各规格 SKU 的规�
     100103856391: '【家庭装】大瓶1L*3',
   });
 });
+
+test('extractItem: 后台模式下跳过耗时逐屏滚动，直接触发 __JDMOVE_BG__ 钩子并拿到详情图', async () => {
+  let detailLoaded = false;
+  const triggerCalls = [];
+  const skeleton = { scrollIntoView: () => {} };
+  const img = {
+    tagName: 'IMG',
+    getAttribute: (name) => (name === 'src' ? 'https://img30.360buyimg.com/popWaterMark/jfs/t1/1/2/3/detail.jpg' : null),
+  };
+  const detailEl = {
+    querySelector: (sel) => (sel.includes('img') ? img : null),
+    querySelectorAll: (sel) => (sel.includes('img') ? [img] : []),
+  };
+  const dom = {
+    querySelector: (sel) => {
+      if (sel === '.imgtext-ske') return detailLoaded ? null : skeleton;
+      if (sel === '#detail-main') return detailLoaded ? detailEl : null;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const bg = {
+    triggerDetailIntersection: (arg) => {
+      triggerCalls.push(arg);
+      detailLoaded = true;
+    },
+  };
+  const started = Date.now();
+  const NS = loadPage({ tree: healthTree(), dom, bg, visibilityState: 'hidden', scrollHeight: 12000 });
+  const raw = await NS.extractItem({ scrollDetail: true, backgroundMode: true, detailWaitMs: 2000 });
+  assert.ok(Date.now() - started < 1000, '后台模式不应执行多屏循环 scrollThrough');
+  assert.equal(triggerCalls.length >= 1, true);
+  assert.equal(raw.detailState, 'ok');
+  assert.deepEqual(Array.from(raw.detailImages), ['https://img30.360buyimg.com/popWaterMark/jfs/t1/1/2/3/detail.jpg']);
+});

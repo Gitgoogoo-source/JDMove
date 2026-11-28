@@ -3,7 +3,7 @@ import { validateSettings } from '../shared/settings.js';
 import { collectFailurePatch, itemTitle, publishResultPatch } from '../shared/store.js';
 import { throttleRecord } from '../shared/publish-throttle.js';
 import { masterRecords } from '../shared/master-sheet.js';
-import { itemRepo, settingsRepo, throttleRepo, masterRepo, sleep, randomBetween } from './chrome-env.js';
+import { itemRepo, settingsRepo, throttleRepo, masterRepo, sleep, randomBetween, enableBgCollectHook, disableBgCollectHook } from './chrome-env.js';
 import { collectUrl, closeCollectTab } from './collector.js';
 import { publishVcItem } from './publisher-vc.js';
 import { crawlShop } from './shop-crawler.js';
@@ -161,7 +161,9 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     let paused = false;
     let aborted = false;
     let tally = {};
+    const useBgHook = mode === 'collect' && settings.collect.backgroundMode;
     try {
+      if (useBgHook) await enableBgCollectHook();
       for (const [idx, id] of ids.entries()) {
         if (state.stopRequested) break;
         const item = await itemRepo.findById(id);
@@ -181,6 +183,7 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
       aborted = true;
       onLog(`任务异常中止：${e.message}`);
     } finally {
+      if (useBgHook) await disableBgCollectHook();
       // 暂停时保留采集页：频控/验证需要用户在该页面手动处理
       if (COLLECT_TAB_MODES.has(mode) && !paused) await closeCollectTab().catch((e) => onLog(`关闭采集标签页失败：${e.message}`));
       const stopped = state.stopRequested;
@@ -221,6 +224,7 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     let paused = false;
     try {
       const res = await crawlShop(input, {
+        backgroundMode: settings.collect.backgroundMode,
         shouldStop: () => state.stopRequested,
         onPage: (s) => addShopPage(s),
       });

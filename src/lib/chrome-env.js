@@ -133,10 +133,17 @@ export async function disarmBeforeUnload(tabId) {
   }
 }
 
-/** 在工作窗口中新开标签页（保持激活，页面动画/弹层才能正常工作）并等待加载完成 */
-export async function openWorkTab(url) {
+/**
+ * 在工作窗口中新开标签页并等待加载完成。
+ * active=true（默认，用于 VC 发布页等需要前台激活的场景）；
+ * active=false（用于后台静默采集，不切走当前标签页、不抢窗口焦点，并禁止内存节省自动休眠）。
+ */
+export async function openWorkTab(url, { active = true } = {}) {
   const win = await getWorkWindow();
-  const tab = await chrome.tabs.create({ windowId: win.id, url, active: true });
+  const tab = await chrome.tabs.create({ windowId: win.id, url, active });
+  if (!active) {
+    await chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+  }
   await sleep(300);
   return waitForTabComplete(tab.id);
 }
@@ -217,6 +224,43 @@ export const BACKEND_FILES = ['src/inject/backend-core.js', 'src/inject/backend-
 export const ITEM_FILES = ['src/inject/jd-price.js', 'src/inject/jd-detail.js', 'src/inject/jd-item-extract.js'];
 export const B2B_ITEM_FILES = ['src/inject/jd-detail.js', 'src/inject/b2b-goods.js', 'src/inject/b2b-item-extract.js'];
 export const SHOP_FILES = ['src/inject/jd-shop-list.js'];
+export const BG_HOOK_ID = 'jdmove-bg-collect-hook';
+export const BG_HOOK_FILES = ['src/inject/jd-bg-hook.js'];
+export const BG_HOOK_MATCHES = [
+  'https://item.jd.com/*',
+  'https://item.m.jd.com/*',
+  'https://npcitem.jd.hk/*',
+  'https://item.jingdonghealth.cn/*',
+];
+
+/**
+ * 采集期间动态注册 document_start 钩子：在京东商品页加载之前代理 IntersectionObserver，
+ * 使后台标签页也能触发详情区懒加载；任务结束后通过 disableBgCollectHook 卸载，不打扰日常浏览。
+ */
+export async function enableBgCollectHook() {
+  if (!chrome.scripting?.registerContentScripts) return false;
+  try {
+    await chrome.scripting.unregisterContentScripts({ ids: [BG_HOOK_ID] }).catch(() => {});
+    await chrome.scripting.registerContentScripts([
+      {
+        id: BG_HOOK_ID,
+        matches: BG_HOOK_MATCHES,
+        js: BG_HOOK_FILES,
+        runAt: 'document_start',
+        world: 'MAIN',
+        persistAcrossSessions: false,
+      },
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function disableBgCollectHook() {
+  if (!chrome.scripting?.unregisterContentScripts) return;
+  await chrome.scripting.unregisterContentScripts({ ids: [BG_HOOK_ID] }).catch(() => {});
+}
 
 // VC 发布页 / 类目选择页：公共桥接（工具、属性、详情、发布商品/保存草稿）之上再加五份（发布页的字段/ERP/SKU 行、规格与 SKU属性抽屉、图片空间，类目选择页的子类目，上架模板读取）
 export const VC_BACKEND_FILES = [

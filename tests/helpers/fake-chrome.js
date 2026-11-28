@@ -16,6 +16,7 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
   const sessionStore = {};
   const localStore = {};
   const windows = new Map([[currentWindowId, { id: currentWindowId, type: 'normal', incognito: false, state: 'normal' }]]);
+  const registeredScripts = new Map();
   let nextTabId = 100;
   let nextWindowId = 500;
 
@@ -100,6 +101,18 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
       },
     },
     scripting: {
+      registerContentScripts: async (scripts) => {
+        calls.push({ op: 'scripting.register', scripts });
+        for (const s of scripts) {
+          if (registeredScripts.has(s.id)) throw new Error(`Duplicate script ID '${s.id}'`);
+          registeredScripts.set(s.id, s);
+        }
+      },
+      unregisterContentScripts: async ({ ids } = {}) => {
+        calls.push({ op: 'scripting.unregister', ids });
+        if (!ids) registeredScripts.clear();
+        else for (const id of ids) registeredScripts.delete(id);
+      },
       executeScript: async ({ target, func, files, args = [] }) => {
         if (files) {
           calls.push({ op: 'inject.files', tabId: target.tabId, files });
@@ -119,6 +132,7 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
     tabs,
     ops: () => calls.map((c) => c.op),
     windows,
+    registeredScripts,
     /** chrome.storage.local 的内容（可直接预置任务条目、设置） */
     localStore,
     /** 把已有标签页设为某个地址且已加载完成（模拟停留在某页） */

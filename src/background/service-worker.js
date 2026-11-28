@@ -17,7 +17,8 @@ async function openDashboard() {
 
 async function handleCollectTab(tabId) {
   const settings = await settingsRepo.get();
-  const res = await collectFromTab(tabId, settings.collect);
+  // 用户在当前打开的商品页手动点“搬运此商品”时页面就在前台，走前台模式即可
+  const res = await collectFromTab(tabId, { ...settings.collect, backgroundMode: false });
   if (res.status !== 'ok') return { ok: false, error: res.message };
   const item = await itemRepo.saveCollected(res.product);
   return { ok: true, title: res.product.title, warnings: res.warnings, id: item.id };

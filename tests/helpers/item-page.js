@@ -18,15 +18,16 @@ export const fiber = (value, { child = null, sibling = null } = {}) => ({
  * 加载采集脚本的假商品页，返回页面里的 window.__JDMOVE__
  * @param {{url?: string, tree?: object|null}} page url：商品页地址（决定域名）；tree：React 根 fiber
  */
-export function loadItemPage({ url = 'https://item.jd.com/100200187696.html', tree = null, dom = null } = {}) {
+export function loadItemPage({ url = 'https://item.jd.com/100200187696.html', tree = null, dom = null, bg = null, visibilityState = 'visible', scrollHeight = 0 } = {}) {
   const u = new URL(url);
   const root = tree ? { __reactContainer$test: tree } : {};
   const document = {
     title: '商品-京东',
+    visibilityState,
     getElementById: (id) => (id === 'root' ? root : null),
     querySelector: (sel) => dom?.querySelector(sel) ?? null,
     querySelectorAll: (sel) => dom?.querySelectorAll(sel) ?? [],
-    documentElement: { scrollHeight: 0 },
+    documentElement: { scrollHeight },
   };
   const ctx = {
     document,
@@ -37,6 +38,7 @@ export function loadItemPage({ url = 'https://item.jd.com/100200187696.html', tr
     clearTimeout,
     AbortController,
     fetch: async () => ({ ok: false }),
+    ...(bg ? { __JDMOVE_BG__: bg } : {}),
   };
   ctx.window = ctx;
   vm.createContext(ctx);

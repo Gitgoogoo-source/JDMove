@@ -32,26 +32,31 @@ async function itemPage(tabId) {
   return { files: isB2bItemUrl(url) ? B2B_ITEM_FILES : ITEM_FILES, problem };
 }
 
-const extractRaw = (tabId, files, scrollDetail) =>
-  runInPage(tabId, files, (opts) => window.__JDMOVE__.extractItem(opts), [{ scrollDetail }]);
+const extractRaw = (tabId, files, extractOpts) =>
+  runInPage(tabId, files, (opts) => window.__JDMOVE__.extractItem(opts), [extractOpts]);
 
 /**
- * 对已打开的商品页执行采集。详情区没加载出来（窗口被遮挡/最小化时页面不渲染）时，
- * 把标签页切到前台再取一次；第二次不整页滚动，只等详情区。
+ * 对已打开的商品页执行采集。
+ * 详情区没加载出来时：
+ * - 后台模式（backgroundMode=true）：不抢占屏幕焦点，改由页面内后台钩子兜底触发全部懒加载观察器再等一次；
+ * - 前台模式（backgroundMode=false）：把标签页切到前台再取一次（第二次不整页滚动，只等详情区）。
  * @param {number} tabId
- * @param {{scrollDetail?: boolean, allVariants?: boolean, retryDelayMs?: number}} [opts]
+ * @param {{scrollDetail?: boolean, allVariants?: boolean, backgroundMode?: boolean, retryDelayMs?: number}} [opts]
  * @returns {Promise<{status: 'ok'|'throttle'|'login'|'error', product?: object, warnings?: string[], raw?: object, message?: string}>}
  *   raw：页面返回的原始数据（保存到本地时写进 原始数据.json）
  */
-export async function collectFromTab(tabId, { scrollDetail = true, allVariants = false, retryDelayMs = DETAIL_RETRY_DELAY_MS } = {}) {
+export async function collectFromTab(
+  tabId,
+  { scrollDetail = true, allVariants = false, backgroundMode = true, retryDelayMs = DETAIL_RETRY_DELAY_MS } = {},
+) {
   const { files, problem } = await itemPage(tabId);
   if (problem) return problem;
-  let raw = await extractRaw(tabId, files, scrollDetail);
+  let raw = await extractRaw(tabId, files, { scrollDetail, backgroundMode });
   if (raw?.pageType === 'item' && raw.detailState === DETAIL_NOT_LOADED) {
-    await bringTabToFront(tabId);
+    if (!backgroundMode) await bringTabToFront(tabId);
     await sleep(retryDelayMs);
     // 重试没拿到结果（如页面脚本异常）时保留第一次的数据
-    raw = (await extractRaw(tabId, files, false)) ?? raw;
+    raw = (await extractRaw(tabId, files, { scrollDetail: false, backgroundMode, forceTriggerAll: backgroundMode })) ?? raw;
   }
   if (!raw) return { status: 'error', message: '页面脚本未返回数据' };
   const blocked = blockedResult(raw.pageType);
@@ -71,26 +76,37 @@ async function collectTab() {
   }
 }
 
-/** 在复用的采集标签页（当前窗口）中打开链接，返回加载完成的标签页 */
-export async function openInCollectTab(url) {
+/**
+ * 在复用的采集标签页（当前窗口）中打开链接，返回加载完成的标签页。
+ * active=false 时首次新开标签页在后台打开，不切走当前标签页也不抢窗口焦点。
+ */
+export async function openInCollectTab(url, { active = true } = {}) {
   const tab = await collectTab();
-  const opened = tab ? await navigateTab(tab.id, url) : await openWorkTab(url);
+  const opened = tab ? await navigateTab(tab.id, url) : await openWorkTab(url, { active });
   await chrome.storage.session.set({ [COLLECT_TAB_KEY]: opened.id });
   return opened;
 }
 
-/** 在采集标签页中打开链接并采集 */
+/** 在采集标签页中打开链接并采集（默认后台静默采集，不抢占电脑前台焦点） */
 export async function collectUrl(url, opts = {}) {
+  const backgroundMode = opts.backgroundMode !== false;
   let tab;
   try {
-    tab = await openInCollectTab(url);
+    tab = await openInCollectTab(url, { active: !backgroundMode });
   } catch (e) {
     return { status: 'error', message: e.message };
   }
-  // 采集窗口在后台（被其他窗口挡住）时页面不渲染，详情区不会加载
-  await bringTabToFront(tab.id);
+  // 前台兼容模式才把采集窗口切到前台；后台模式下由 document_start 钩子触发详情区加载，不打扰用户工作
+  if (!backgroundMode) await bringTabToFront(tab.id);
   await sleep(1500);
-  return collectFromTab(tab.id, opts);
+  return collectFromTab(tab.id, { ...opts, backgroundMode });
+}
+
+/** 把当前保留的采集标签页切到前台（触发频控/登录暂停时供用户点击处理） */
+export async function focusCollectTab() {
+  const tab = await collectTab();
+  if (!tab) return false;
+  return bringTabToFront(tab.id);
 }
 
 /**
