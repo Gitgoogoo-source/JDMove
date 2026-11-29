@@ -7,7 +7,7 @@ import { matchCategoryMap } from './category-pick.js';
 import { parseAttrDefaults } from './settings.js';
 import { publishImagePlan } from './publish-plan.js';
 import { normalizeUpc, productUpc, skuAttrValueMap } from './sku-attrs.js';
-import { parseSpecText, quantitiesByUnit } from './vc-spec.js';
+import { mergeFallbackUnits, parseSpecText, quantitiesByUnit } from './vc-spec.js';
 import { vcFormEntries, vcWeightKg } from './vc-form-values.js';
 import { ERP_LABELS, vcErpCodes } from './vc-erp.js';
 import { vcSourceFields } from './vc-source.js';
@@ -350,6 +350,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   ];
   const title = planTitle(product, edits, settings);
   const spec = parseSpecText(specTextOf(product));
+  const skuAttrUnits = mergeFallbackUnits(quantitiesByUnit(spec.quantities), [product?.title, product?.packList]);
   const unit = settings.vc.saleUnit ? { unit: settings.vc.saleUnit, fromSettings: true } : inferSaleUnit(product, edits, spec);
   // 采购员 / 销售员 ERP：编辑里单独填的 > 编辑里共用的 > 设置里的默认 ERP
   const erp = vcErpCodes(edits.vc, settings.vc.erpCode);
@@ -386,12 +387,12 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
     },
     sku: { name: skuName(title, spec), spec, upc },
     skuAttrValues,
-    skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues),
+    skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues, skuAttrUnits),
     // 清单已确定单件，包装单位未知时，用京麦当前行的标准产品匹配结果来补充。
     useRecognizedPack: product.params?.some(({ name, value }) => name === '包装规格' && value === '1件')
       && !Object.hasOwn(overrides, '包装规格')
       && skuAttrs.some((attr) => attr.title === '单件净含量'),
-    skuAttrUnits: quantitiesByUnit(spec.quantities),
+    skuAttrUnits,
     // 源商品的危险品标记（true/false/null）：页面选项结构没走查过，只提醒不填写
     dangerGoods: product.vc?.dangerGoods ?? null,
     warnings: [

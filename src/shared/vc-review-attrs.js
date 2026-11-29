@@ -2,7 +2,7 @@
 // 商品属性用发布流程同一套匹配（buildPropPlan 的结果）；SKU属性在发布页的抽屉里按标签名取值，
 // 这里照抄抽屉脚本（src/inject/backend-vc-drawer.js 的 plannedValue / pickText / 各控件取数）的规则，结果和发布时一致
 import { normSkuLabel as norm, plannedKey } from './sku-attrs.js';
-import { isExactTotal, skuQuantityKey, skuQuantityValue } from './sku-quantity.js';
+import { isExactQuantity, skuQuantityKey, skuQuantityValue, unitFromSpec } from './sku-quantity.js';
 import { BUILTIN_ATTR_DEFAULTS } from './vc-plan.js';
 import { parseAttrDefaults } from './settings.js';
 import { formatNumberParts, numberSegments } from './attr-numbers.js';
@@ -37,9 +37,9 @@ const missing = (attr, note = '') => ({ value: '', from: '', state: attr.require
 
 /** SKU属性：抽屉里每种控件怎么取值（下拉要能对上选项、带单位的输入框只填数字、长×宽要有两个数） */
 function skuValue(attr, raw, units) {
-  const quantity = skuQuantityValue(attr, raw);
+  const quantity = skuQuantityValue(attr, raw, units);
   if (quantity !== undefined) {
-    if (quantity) return { value: quantity };
+    if (quantity) return { value: quantity, fromSpec: raw == null };
     if (raw == null) return null;
     // 件数已知但容器未知时，检查表保留该件数并标红，供核对后补单位。
     if (attr.title === '包装规格' && /^\d+件$/.test(raw)) {
@@ -66,7 +66,7 @@ function skuValue(attr, raw, units) {
     return hit ? { value: hit } : { bad: `“${raw}”不在可选项里` };
   }
   if (attr.suffix) {
-    const from = raw ?? units[attr.suffix];
+    const from = raw ?? unitFromSpec(units, [attr.suffix])?.amount;
     const num = numbersOf(from)[0];
     if (num) return { value: `${num}${attr.suffix}`, fromSpec: raw == null };
     return from == null ? null : { bad: `“${from}”里没有数字` };
@@ -111,15 +111,18 @@ function sourceLabel(key, sources) {
  */
 export function reviewSkuAttrs(attrs, { sources, units = {}, upcValues = {} }) {
   const merged = { ...sources.defaults, ...sources.params, ...sources.overrides, ...upcValues };
-  const exactTotal = attrs.find(isExactTotal);
   return attrs.map((attr) => {
     const key = skuQuantityKey(attr, merged);
     const raw = key == null ? null : merged[key];
     const got = skuValue(attr, raw, units);
     const base = { key: attrKey(attr.title), id: `sku:${attr.field}`, title: attr.title, required: attr.required, kind: attr.kind, options: optionLabels(attr), suffix: attr.suffix, own: String(sources.overrides[attr.title] ?? '') };
     if (!got) return { ...base, ...missing(attr, attr.required ? '源商品没有这个参数' : '') };
-    if (got.bad && exactTotal && attr.title === exactTotal.title && attr.kind === 'select' && !attr.required && skuQuantityValue(exactTotal, raw)) {
-      return { ...base, ...missing(attr, '已填写精确净含量') };
+    const exactSame = attrs.find((a) => a !== attr && a.title === attr.title && isExactQuantity(a));
+    if (got.bad && exactSame && attr.kind === 'select' && !attr.required && skuValue(exactSame, raw, units)?.value) {
+      return { ...base, ...missing(attr, `已填写精确${attr.title}`) };
+    }
+    if (got.bad && !attr.required && !base.own && key && !(key in sources.params)) {
+      return { ...base, ...missing(attr) };
     }
     if (got.bad) return { ...base, value: got.value ?? '', from: key ? sourceLabel(key, sources) : '', state: badState(attr, base.own), note: `${got.bad}，发布时填不上` };
     return { ...base, ...ok(got.value, got.fromSpec ? '规格' : sourceLabel(key, sources)), note: '' };

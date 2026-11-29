@@ -102,7 +102,8 @@
     const bySku = {};
     for (const dim of (b.colorSizeVO && b.colorSizeVO.colorSizeList) || []) {
       for (const btn of dim.buttons || []) {
-        for (const sku of btn.skuList || [btn.skuId]) {
+        const skus = btn.skuList && btn.skuList.length ? btn.skuList : [btn.skuId];
+        for (const sku of skus) {
           if (!sku) continue;
           bySku[sku] = Object.assign(bySku[sku] || { skuId: sku }, { [dim.title || '规格']: btn.text });
         }
@@ -453,7 +454,8 @@
       for (const dim of (b.colorSizeVO && b.colorSizeVO.colorSizeList) || []) {
         for (const btn of dim.buttons || []) {
           const label = String(btn.text || '').replace(/\s+/g, ' ').trim();
-          for (const rawSku of btn.skuList || [btn.skuId]) {
+          const skus = btn.skuList && btn.skuList.length ? btn.skuList : [btn.skuId];
+          for (const rawSku of skus) {
             const sku = String(rawSku || '');
             ids.push(sku);
             if (/^\d+$/.test(sku) && label) {

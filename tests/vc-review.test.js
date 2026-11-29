@@ -278,3 +278,165 @@ test('buildReview：填了但不对的项（京东价高于市场价）在 issue
   assert.deepEqual(issueLabels([{ name: 'A', note: '' }, { name: 'B', note: '太大' }]), ['A', 'B（太大）']);
   assert.equal(issueText([]), '');
 });
+
+test('纸品/湿巾：单段 MultiInputUnit、近义单位（张→片、片→抽、提→包）与数量区间下拉都能自动补齐', () => {
+  const byTitle = (list, title, kind) => list.find((a) => a.title === title && (!kind || a.kind === kind));
+
+  // 1. 婴童乳霜纸（单品无规格，参数只有单包净重与包装形式）：从标题补包数、单包抽数、层数（4层及以上）、抽数（≤50抽）
+  const babyTpl = read('31401.json');
+  const babyProd = {
+    skuId: '100262527191',
+    title: '维达（Vinda）抽纸 兔兔柔保湿纸4层30抽*30包M码 线条小狗 婴儿乳霜纸云柔巾',
+    brand: { id: 17519, name: '维达（Vinda）' },
+    params: [{ name: '单包净重', value: '55g' }, { name: '包装形式', value: '提装' }],
+    variants: [],
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6901236337233',
+    vc: { cateIds: ['1319', '1527', '31401'], brandId: 17519, model: 'V2341', lengthMm: 154, widthMm: 150, heightMm: 96, weightKg: 1.74 },
+  };
+  const babyRev = buildReview({ product: babyProd, edits: PRICES, settings, template: babyTpl });
+  assert.equal(byTitle(babyRev.skuAttrs, '包数').value, '30包');
+  assert.equal(byTitle(babyRev.skuAttrs, '单包抽数').value, '30抽');
+  assert.equal(byTitle(babyRev.skuAttrs, '层数').value, '4层及以上');
+  assert.equal(byTitle(babyRev.skuAttrs, '抽数').value, '≤50抽');
+  assert.deepEqual(babyRev.problems, ['纸张尺寸'], '仅剩京东原页面确实缺失的纸张尺寸');
+  assert.equal(babyRev.checks, 0, '选填适用场景不因内置默认值“通用”不在选项里而误报橙色');
+
+  // 2. 湿巾：单包片数（必填数字+单位 & 可选区间）和包数从规格补齐，且冰感毛巾 3条装走 条→片
+  const wipesTpl = read('15911.json');
+  const wipesProd = {
+    skuId: '100251219037',
+    title: '维达（Vinda）杀菌湿巾 80片*8包加厚升级大包湿巾湿纸巾杀菌率99.9% 新旧随机',
+    brand: { id: 17519, name: '维达（Vinda）' },
+    params: [
+      { name: '是否消字号商品', value: '消字号' },
+      { name: '原料成分', value: '水刺无纺布' },
+      { name: '香型', value: '无香型' },
+      { name: '功能', value: '消毒杀菌' },
+      { name: '包装形式', value: '袋装' },
+      { name: '纸张尺寸', value: '长200mm 宽180mm' },
+      { name: '克重g/㎡', value: '60g/㎡' },
+    ],
+    variants: [{ skuId: '100251219037', values: { 商品规格: '80片*8包 【温和杀菌】家庭囤货' } }],
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6901236300732',
+    vc: { cateIds: ['15901', '15902', '15911'], brandId: 17519, model: 'VW1007', lengthMm: 240, widthMm: 110, heightMm: 65, weightKg: 5.12 },
+  };
+  const wipesRev = buildReview({ product: wipesProd, edits: PRICES, settings, template: wipesTpl });
+  assert.equal(byTitle(wipesRev.skuAttrs, '单包片数', 'numbers').value, '80片');
+  assert.equal(byTitle(wipesRev.skuAttrs, '单包片数', 'select').value, '41-80片');
+  assert.equal(byTitle(wipesRev.skuAttrs, '包数', 'numbers').value, '8包');
+  assert.equal(wipesRev.ready, true);
+  assert.equal(wipesRev.checks, 0);
+
+  const towelProd = {
+    ...wipesProd,
+    skuId: '100350863850',
+    title: '维达（Vinda）冰感毛巾3条装超大超厚降温清凉湿巾',
+    variants: [],
+  };
+  const towelRev = buildReview({ product: towelProd, edits: PRICES, settings, template: wipesTpl });
+  assert.equal(byTitle(towelRev.skuAttrs, '单包片数', 'numbers').value, '3片');
+  assert.equal(byTitle(towelRev.skuAttrs, '单包片数', 'select').value, '10片及以下');
+  assert.equal(byTitle(towelRev.skuAttrs, '包数', 'numbers').value, '');
+
+  // 3. 厨房纸巾：厨房湿巾（80片→80抽）、厨房抽纸（80抽）、厨房卷纸（75节）都能补齐单包抽数/节数
+  const kitchenTpl = read('15912.json');
+  const kitchenBase = {
+    skuId: '100322511832',
+    title: '维达（Vinda）厨房湿巾 80片*3包 半臂长 超大加厚厨房湿巾',
+    brand: { id: 17519, name: '维达（Vinda）' },
+    params: [
+      { name: '类型', value: '抽取式' },
+      { name: '类别', value: '湿巾' },
+      { name: '功能', value: '去污' },
+      { name: '原料成分', value: '水刺无纺布' },
+      { name: '层数', value: '1层' },
+      { name: '纸张尺寸', value: '长240mm 宽200mm' },
+      { name: '产品数量', value: '3包' },
+    ],
+    variants: [{ skuId: '100322511832', values: { 规格: '1层 80片*3包 【超值囤货款】' } }],
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6901236312391',
+    vc: { cateIds: ['15901', '15902', '15912'], brandId: 17519, model: 'VW4018', lengthMm: 250, widthMm: 105, heightMm: 85, weightKg: 3.3 },
+  };
+  const kitchenWipeRev = buildReview({ product: kitchenBase, edits: PRICES, settings, template: kitchenTpl });
+  assert.equal(byTitle(kitchenWipeRev.skuAttrs, '单包抽数/节数').value, '80抽');
+  assert.equal(byTitle(kitchenWipeRev.skuAttrs, '产品数量').value, '3包');
+  assert.equal(kitchenWipeRev.ready, true);
+
+  const kitchenRollRev = buildReview({
+    product: { ...kitchenBase, title: '维达 可水洗卷纸75节*8卷', variants: [{ skuId: '100322511832', values: { 规格: '2层 75节*8卷' } }] },
+    edits: PRICES,
+    settings,
+    template: kitchenTpl,
+  });
+  assert.equal(byTitle(kitchenRollRev.skuAttrs, '单包抽数/节数').value, '75节');
+  assert.equal(kitchenRollRev.ready, true);
+
+  // 4. 手帕纸：7张*12包 走 张→片 补单包片数
+  const hankyTpl = read('15910.json');
+  const hankyProd = {
+    skuId: '100134570442',
+    title: '维达（Vinda）超韧手帕纸4层7张*12包 无香 线条小狗印花款 加厚小包',
+    brand: { id: 17519, name: '维达（Vinda）' },
+    params: [
+      { name: '层数', value: '4层' },
+      { name: '是否压花', value: '压花' },
+      { name: '是否印花', value: '印花' },
+      { name: '香型', value: '无香型' },
+      { name: '纸张尺寸', value: '长210mm 宽210mm' },
+    ],
+    variants: [{ skuId: '100134570442', values: { 规格: '4层 7张*12包' } }],
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6901236333648',
+    vc: { cateIds: ['15901', '15902', '15910'], brandId: 17519, model: 'V0148', lengthMm: 160, widthMm: 50, heightMm: 147, weightKg: 0.234 },
+  };
+  const hankyRev = buildReview({ product: hankyProd, edits: PRICES, settings, template: hankyTpl });
+  assert.equal(byTitle(hankyRev.skuAttrs, '单包片数').value, '7片');
+  assert.equal(byTitle(hankyRev.skuAttrs, '包数').value, '12包');
+  assert.equal(hankyRev.ready, true);
+
+  // 5. 抽纸：挂抽 280抽*8提 走 提→包；70抽/120抽/30抽 正确落入单包抽数区间，不误报橙色也不误匹配
+  const tissueTpl = read('15908.json');
+  const hangingProd = {
+    ...tissue(),
+    upc: '6901236326565',
+    title: '维达（Vinda）抽纸 超韧Plus挂抽3层280抽*8提M码 悬挂式纸巾整箱',
+    params: [
+      { name: '适用场景', value: '通用' },
+      { name: '是否印花', value: '无印花' },
+      { name: '纸张尺寸', value: '长175mm 宽153mm' },
+      { name: '层数', value: '3层' },
+      { name: '包装形式', value: '提装' },
+      { name: '单包抽数', value: '280抽' },
+    ],
+    variants: [{ skuId: '100116899831', values: { 规格: '【小狗囤货装】3层280抽*8提' } }],
+  };
+  const hangingRev = buildReview({ product: hangingProd, edits: PRICES, settings, template: tissueTpl });
+  assert.equal(byTitle(hangingRev.skuAttrs, '包数').value, '8包');
+  assert.equal(byTitle(hangingRev.skuAttrs, '单包抽数', 'select').value, '201抽及以上');
+  assert.equal(hangingRev.ready, true);
+  assert.equal(hangingRev.checks, 0);
+
+  const tissue70 = buildReview({
+    product: { ...hangingProd, params: [...hangingProd.params.filter((p) => p.name !== '单包抽数'), { name: '单包抽数', value: '70抽' }] },
+    edits: PRICES,
+    settings,
+    template: tissueTpl,
+  });
+  assert.equal(byTitle(tissue70.skuAttrs, '单包抽数', 'select').value, '100抽及以下');
+  assert.equal(tissue70.checks, 0);
+
+  const tissue30 = buildReview({
+    product: { ...hangingProd, params: [...hangingProd.params.filter((p) => p.name !== '单包抽数'), { name: '单包抽数', value: '30抽' }] },
+    edits: PRICES,
+    settings,
+    template: tissueTpl,
+  });
+  assert.equal(byTitle(tissue30.skuAttrs, '单包抽数', 'select').value, '100抽及以下', '30抽不应因包含子串错选 101抽-130抽');
+});

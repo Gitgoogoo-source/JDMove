@@ -21,6 +21,13 @@
   const firstNumber = (v) => (String(v ?? '').match(NUMBER_RE) || [''])[0];
   const allNumbers = (v) => String(v ?? '').match(/\d+(?:\.\d+)?/g) || [];
   const unitOfValue = (v) => String(v ?? '').replace(/[\d.\s]+/g, '').trim();
+  const COUNT_UNIT_FALLBACKS = { 片: ['张', '条'], 抽: ['片', '张'], 包: ['提', '袋'] };
+  const specUnitValue = (units, unit) => {
+    if (!units || !unit) return null;
+    if (units[unit] != null) return units[unit];
+    const alt = (COUNT_UNIT_FALLBACKS[unit] || []).find((u) => units[u] != null);
+    return alt != null ? units[alt] : null;
+  };
   const editable = (root) => qsa('input.jd-input__inner, textarea', root).find((i) => !i.readOnly && !i.disabled) || null;
 
   function plannedValue(label, values) {
@@ -134,9 +141,9 @@
     let units = value ? [unitOfValue(value)].filter(Boolean) : [];
     if (!num && select) {
       const opts = await classicOptions(select);
-      const unit = opts.find((u) => ctx.units[u] != null);
+      const unit = opts.find((u) => ctx.units[u] != null) || opts.find((u) => specUnitValue(ctx.units, u) != null);
       if (unit) {
-        num = ctx.units[unit];
+        num = specUnitValue(ctx.units, unit);
         units = [unit];
       }
     }
@@ -307,7 +314,7 @@
     if (!input) return false;
     const append = root.querySelector('.jd-input-group__append');
     const unit = append ? textOf(append) : '';
-    const raw = value != null ? value : unit ? ctx.units[unit] : null;
+    const raw = value != null ? value : unit ? specUnitValue(ctx.units, unit) : null;
     if (raw == null) return false;
     const text = unit ? firstNumber(raw) : String(raw);
     if (!text) return false;

@@ -86,19 +86,23 @@ export function matchOption(options, value) {
 }
 
 const NUM_PATTERN = '(\\d+(?:\\.\\d+)?)';
-const AMOUNT_UNIT_PATTERN = '(mg|毫克|kg|千克|公斤|g|克|斤|ml|毫升|l|升)';
+const COUNT_UNITS = ['层', '抽', '片', '张', '节', '包', '卷', '条'];
+const RANGE_UNIT_GROUPS = [...UNIT_GROUPS, ...COUNT_UNITS.map((u) => ({ [u]: 1 }))];
+const AMOUNT_UNIT_PATTERN = `(mg|毫克|kg|千克|公斤|g|克|斤|ml|毫升|l|升|${COUNT_UNITS.join('|')})`;
 const BETWEEN_RE = new RegExp(`^${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}?[-~～至到]${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}$`);
+const BOUND_RE = new RegExp(`^(<=|>=|[<>≤≥])${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}$`);
 const OPEN_ENDED_RE = new RegExp(`^${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}及?(以上|以下)$`);
+const EXACT_POINT_RE = new RegExp(`^${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}$`);
 const AMOUNT_RE = new RegExp(`${NUM_PATTERN}\\s*${AMOUNT_UNIT_PATTERN}(?![a-z])`);
 // 少于这么多个区间选项时不当成区间属性，按普通选项匹配
 const MIN_RANGE_OPTIONS = 2;
 
 function amountOf(num, unit) {
-  const group = UNIT_GROUPS.find((g) => unit in g);
+  const group = RANGE_UNIT_GROUPS.find((g) => unit in g);
   return { group, amount: Number(num) * group[unit] };
 }
 
-/** 选项文字表示的数量区间（0-200g、1kg以上、100g以下）；不是区间时返回 null */
+/** 选项文字表示的数量区间（0-200g、1kg以上、≤50抽、4层及以上）；不是区间时返回 null */
 function optionRange(label, sourceGroup) {
   // 京麦日化类目的 mL(g) 同时接受容量和重量，按源数据的计量维度匹配。
   const text = toHalfWidth(label).toLowerCase().replace(/\s+/g, '').replace(/ml\(g\)/g, sourceGroup && 'g' in sourceGroup ? 'g' : 'ml');
@@ -108,10 +112,13 @@ function optionRange(label, sourceGroup) {
     const top = amountOf(high, highUnit);
     return { group: top.group, min: amountOf(low, lowUnit ?? highUnit).amount, max: top.amount };
   }
-  const bound = text.match(new RegExp(`^([<>])${NUM_PATTERN}${AMOUNT_UNIT_PATTERN}$`));
+  const bound = text.match(BOUND_RE);
   if (bound) {
     const { group, amount } = amountOf(bound[2], bound[3]);
-    return bound[1] === '>' ? { group, min: amount, max: Infinity, exclusiveMin: true } : { group, min: 0, max: amount, exclusiveMax: true };
+    if (bound[1] === '>') return { group, min: amount, max: Infinity, exclusiveMin: true };
+    if (bound[1] === '>=' || bound[1] === '≥') return { group, min: amount, max: Infinity };
+    if (bound[1] === '<') return { group, min: 0, max: amount, exclusiveMax: true };
+    return { group, min: 0, max: amount };
   }
   const open = text.match(OPEN_ENDED_RE);
   if (!open) return null;
@@ -127,9 +134,16 @@ export function rangeOption(options, raw) {
   const m = toHalfWidth(raw ?? '').toLowerCase().match(AMOUNT_RE);
   const { group, amount } = m ? amountOf(m[1], m[2]) : {};
   const ranged = options.map((option) => ({ option, range: optionRange(option.label, group) })).filter((x) => x.range);
-  if (ranged.length < MIN_RANGE_OPTIONS) return undefined;
+  const exacts = options.map((option) => {
+    const hit = toHalfWidth(option.label).toLowerCase().replace(/\s+/g, '').match(EXACT_POINT_RE);
+    if (!hit) return null;
+    const a = amountOf(hit[1], hit[2]);
+    return { option, range: { group: a.group, min: a.amount, max: a.amount } };
+  }).filter(Boolean);
+  const hasMixedRange = ranged.length >= 1 && ranged.some((r) => exacts.some((e) => e.range.group === r.range.group));
+  if (ranged.length < MIN_RANGE_OPTIONS && !hasMixedRange) return undefined;
   if (!m) return null;
-  const hit = ranged.find(({ range }) => range.group === group
+  const hit = [...exacts, ...ranged].find(({ range }) => range.group === group
     && (range.exclusiveMin ? amount > range.min : amount >= range.min)
     && (range.exclusiveMax ? amount < range.max : amount <= range.max));
   return hit ? hit.option : null;

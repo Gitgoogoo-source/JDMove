@@ -162,3 +162,17 @@ test('总净含量同时有精确数值和区间时，导出和改填使用带�
   const plan = planReviewImport(book.entries, { items: [oil], drafts: new Map(), catalog, settings, base: book.base });
   assert.equal(plan.updates[0].edits.attrOverrides['总净含量'], '1.5L');
 });
+
+test('湿巾单包片数同时有必填数值和可选区间时，导出自动值与手动改填都按精确片数处理', async () => {
+  const wipes = item('710004', ['15901', '15902', '15911']);
+  wipes.product.title = '维达（Vinda）杀菌湿巾 80片*8包';
+  const sheets = await readXlsxSheets(buildXlsx(reviewWorkbook({ rows: rowsOf([wipes]), catalog })));
+  const sheet = sheets.find((s) => s.name.startsWith('附表1'));
+  const col = sheet.rows[0].indexOf('*SKU属性:单包片数');
+  assert.equal(sheet.rows[1][col], '80片');
+  sheet.rows[1][col] = '60';
+  const book = parseReviewBook(sheets);
+  const plan = planReviewImport(book.entries, { items: [wipes], drafts: new Map(), catalog, settings, base: book.base });
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.updates[0].edits.attrOverrides['单包片数'], '60片');
+});

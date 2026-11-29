@@ -6,7 +6,7 @@ import { extractSkuIds } from './url-utils.js';
 import { normalizeHeader, parsePrice, skuFromCell } from './vc-import.js';
 import { VC_PRICE_LABELS } from './vc-plan.js';
 import { applyReviewValue, applyTemplateChoice, buildReview, currentChoice, reviewOwnValue, reviewTemplate, reviewValueError, REVIEW_FIELDS, templateChoices } from './vc-review.js';
-import { isExactTotal, skuQuantityValue } from './sku-quantity.js';
+import { isExactQuantity, skuQuantityValue } from './sku-quantity.js';
 import { attrKey, pickOption } from './vc-review-attrs.js';
 import { normalizeUpc } from './sku-attrs.js';
 import { vcTemplateAttrs, vcTemplateLabel, vcTemplateSkuAttrs } from './vc-templates.js';
@@ -208,7 +208,7 @@ function effectiveValues(item, edits, template, settings) {
   const review = buildReview({ product: item.product, edits, settings, template });
   const attrs = new Map();
   for (const a of [...review.props, ...review.skuAttrs]) {
-    if (!attrs.get(a.title) || (isExactTotal(a) && a.value)) attrs.set(a.title, a.value ?? '');
+    if (!attrs.get(a.title) || (isExactQuantity(a) && a.value)) attrs.set(a.title, a.value ?? '');
   }
   return { fields: new Map(review.fields.map((f) => [f.key, f.value])), attrs };
 }
@@ -247,7 +247,7 @@ function applyRow(entry, item, edits, ctx) {
   }
   const attrs = new Map();
   for (const attr of templateAttrs(template)) {
-    if (!isExactTotal(attrs.get(attr.title) ?? {})) attrs.set(attr.title, attr);
+    if (!isExactQuantity(attrs.get(attr.title) ?? {})) attrs.set(attr.title, attr);
   }
   for (const [title, raw] of Object.entries(entry.attrs)) {
     const attr = attrs.get(title);

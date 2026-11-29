@@ -195,3 +195,17 @@ test('extractItem: 后台模式下跳过耗时逐屏滚动，直接触发 __JDMO
   assert.equal(raw.detailState, 'ok');
   assert.deepEqual(Array.from(raw.detailImages), ['https://img30.360buyimg.com/popWaterMark/jfs/t1/1/2/3/detail.jpg']);
 });
+
+test('colorSizeVO 按钮的 skuList 为空数组时回退到 btn.skuId，避免漏采当前规格', async () => {
+  const tree = fiber({
+    skuHeadVO: { skuTitle: '维达 抽纸 兔兔柔保湿纸3层40抽*40包' },
+    price: { id: '100339309748', p: '86.90' },
+    colorSizeVO: {
+      colorSizeList: [{ title: '规格', buttons: [{ text: '3层 40抽*40包', skuId: '100339309748', skuList: [] }] }],
+    },
+    wareInfoReadMap: { category_id: '31401', brand_id: '17519' },
+  });
+  const NS = loadPage({ url: 'https://item.jd.com/100339309748.html', tree });
+  const raw = await NS.extractItem({ scrollDetail: false, detailWaitMs: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(raw.pageConfig.colorSize)), [{ skuId: '100339309748', 规格: '3层 40抽*40包' }]);
+});

@@ -298,3 +298,39 @@ test('源商品标注 5年时用选项里的年修复图片识别留下的带空
   assert.equal(result.confirmed, true);
   assert.equal(shelf.trigger.value, '5年');
 });
+
+test('纸品/湿巾 SKU 抽屉：单段单位弹层（单包片数/单包抽数/节数）、近义单位输入框（提→包、张→片）与区间下拉都能完整填写', async () => {
+  const sheetPop = quantityPopover('', ['片', '抽'], '片');
+  const sheetRange = nativeSelect(['10片及以下', '11-40片', '41-80片', '81片及以上']);
+  const kitchenPop = quantityPopover('', ['抽', '节'], '抽');
+  const layer = nativeSelect(['1层', '2层', '3层', '4层及以上']);
+  const drawRange = nativeSelect(['≤50抽', '51-99抽', '≥100抽']);
+  const packInput = el('div.jd-input-group', {}, [input('请输入'), el('span.jd-input-group__append', { ownText: '包' })]);
+  const hankyInput = el('div.jd-input-group', {}, [input('请输入'), el('span.jd-input-group__append', { ownText: '片' })]);
+  const page = skuDrawer([
+    skuField('单包片数', sheetPop.trigger),
+    skuField('单包片数', sheetRange, false),
+    skuField('单包抽数/节数', kitchenPop.trigger),
+    skuField('层数', layer),
+    skuField('抽数', drawRange),
+    skuField('包数', packInput),
+    skuField('手帕单包片数', hankyInput),
+  ], [sheetPop.pop, kitchenPop.pop]);
+  const res = await load(page).vcFillSkuAttrs({
+    values: {},
+    units: { 提: '8', 张: '7' },
+    quantityFields: {
+      numbers: { 单包片数: '80片', '单包抽数/节数': '75节' },
+      select: { 单包片数: '41-80片', 层数: '4层及以上', 抽数: '≤50抽' },
+    },
+  });
+  assert.equal(res.confirmed, true);
+  assert.deepEqual([...res.missing], []);
+  assert.equal(sheetPop.trigger.value, '80片');
+  assert.equal(sheetRange.querySelector('.is-has-model-value')?.textContent, '41-80片');
+  assert.equal(kitchenPop.trigger.value, '75节');
+  assert.equal(layer.querySelector('.is-has-model-value')?.textContent, '4层及以上');
+  assert.equal(drawRange.querySelector('.is-has-model-value')?.textContent, '≤50抽');
+  assert.equal(packInput.querySelector('input').value, '8');
+  assert.equal(hankyInput.querySelector('input').value, '7');
+});
