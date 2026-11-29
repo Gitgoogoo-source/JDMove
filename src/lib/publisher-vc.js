@@ -5,11 +5,23 @@ import { buildVcPublishUrl, imgzoneUrl } from '../shared/url-utils.js';
 import { callVcBackend, openWorkTab, navigateTab, closeTab, sleep, waitForTabUrl, runInPage, masterRepo } from './chrome-env.js';
 import { landedPageKind } from './category-search.js';
 import { forgetLeaf, resolveLeafTarget, sharedLeafCache } from './vc-leaf.js';
+import {
+  forgetBrandCategory,
+  lookupCachedBrandCategory,
+  resolveAuthorizedCategory,
+  sharedBrandCategoryCache,
+} from './vc-brand-category.js';
 import { startImagePrep } from './image-prep.js';
 import { localPublishImageUrls } from './local-store.js';
 import { createStopwatch } from '../shared/stopwatch.js';
 import { detectSaveThrottle, parseSaveResponse } from '../shared/publish-throttle.js';
-import { loadVcTemplate } from './vc-templates.js';
+import {
+  brandMismatchMessage,
+  findAlternativeCategories,
+  formatAuthBrands,
+  isProductLineMismatch,
+} from '../shared/vc-brand-category.js';
+import { loadVcCatalog, loadVcTemplate } from './vc-templates.js';
 import {
   APPLY_LIST_URL,
   parseApplyRecords,
@@ -330,7 +342,18 @@ function submitOutcome(result, plan, target, tabId, log) {
       response.bCode && `bCode ${response.bCode}`,
       response.traceId && `trace-id ${response.traceId}`,
     ].filter(Boolean).join('，');
-    return { status: 'failed', message: (detail || '提交未成功') + (codes ? `（${codes}）` : ''), target, tabId };
+    const brandMismatch = isProductLineMismatch({
+      responses: result?.saveResponses,
+      messages: result?.messages,
+      error: result?.error,
+    });
+    return {
+      status: 'failed',
+      message: (detail || '提交未成功') + (codes ? `（${codes}）` : ''),
+      target,
+      tabId,
+      ...(brandMismatch ? { brandMismatch: true } : {}),
+    };
   }
   const skuIds = result.skuIds ?? [];
   const where = result.applyId ? `按申请单 ${result.applyId} 到商品审核列表里找` : '没拿到申请单号，到商品审核列表里按商品名称和提交时间找';
@@ -363,6 +386,26 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
     if (!st.ready) return { status: 'failed', message: 'VC 发布页未就绪（页面加载超时，或类目不在账号的产品线里）', target };
     if (st.publishDisabled) log(`注意：${st.publishDisabledMsg}`);
     ctx.timer.lap('页面就绪');
+
+    if (!ctx.skipBrandCheck) {
+      const auth = await callVcBackend(tab.id, 'vcCheckBrandAuth', { brandId: target.brandId }).catch(() => null);
+      if (auth?.ok && auth.authorized === false) {
+        log(`产品线预检：类目「${target.name}」[${target.categoryId}] 未授权品牌 ${target.brandId}（当前类目仅授权：${formatAuthBrands(auth.brands)}）`);
+        return {
+          status: 'failed',
+          brandMismatch: true,
+          authBrands: auth.brands ?? [],
+          categoryText: st.categoryText || '',
+          message: brandMismatchMessage({
+            target,
+            categoryText: st.categoryText,
+            authBrands: auth.brands,
+            manual: target.from === 'manual',
+          }),
+          target,
+        };
+      }
+    }
 
     const schema = await callVcBackend(tab.id, 'getFormSchema');
     if (!schema?.ok) throw new Error(schema?.error || '读取表单结构失败');
@@ -444,6 +487,64 @@ async function retryWithLeaf(tab, item, settings, log, leafArgs, ctx) {
   return { ...result, message };
 }
 
+/** 源类目未授权当前品牌的产品线：自动换到账号下已授权的同类目并重走发布；手动指定的类目不悄悄改，给出可选同类目提示 */
+async function retryWithBrandCategory(tab, item, settings, log, brandArgs, ctx) {
+  const { sourceTarget, categoryText, authBrands, cache, loadCatalog, loadTemplate } = brandArgs;
+  if (sourceTarget.from !== 'source') {
+    let alternatives = [];
+    try {
+      const { catalog } = (await loadCatalog()) ?? {};
+      alternatives = findAlternativeCategories({ target: sourceTarget, categoryText, catalog, product: item.product });
+    } catch {
+      /* 读取目录失败不影响提示 */
+    }
+    return {
+      status: 'need_action',
+      message: brandMismatchMessage({
+        target: sourceTarget,
+        categoryText,
+        authBrands,
+        alternatives,
+        manual: sourceTarget.from === 'manual',
+      }),
+      target: sourceTarget,
+    };
+  }
+  const resolved = await resolveAuthorizedCategory({
+    tabId: tab.id,
+    target: sourceTarget,
+    categoryText,
+    authBrands,
+    product: item.product,
+    log,
+    cache,
+    loadCatalog,
+  });
+  ctx.timer.lap('匹配授权类目');
+  if (resolved.error) return { status: 'need_action', message: resolved.error, target: sourceTarget };
+  log(resolved.note);
+  const nextTemplate = await templateFor(resolved.target, log, loadTemplate);
+  const { brandMismatch, notLeaf, authBrands: _a, categoryText: _c, ...result } = await publishInVcTab(
+    tab,
+    item,
+    settings,
+    log,
+    resolved.target,
+    { ...ctx, template: nextTemplate, skipBrandCheck: true },
+  );
+  if (brandMismatch) {
+    forgetBrandCategory(cache, sourceTarget.brandId, sourceTarget.categoryId);
+    return { ...result, status: 'need_action' };
+  }
+  return withLeafNote(result, resolved.note);
+}
+
+/** 去掉内部重试标记字段，避免泄漏到调用方 */
+function cleanResult(res) {
+  const { notLeaf: _nl, brandMismatch: _bm, authBrands: _ab, categoryText: _ct, ...rest } = res;
+  return rest;
+}
+
 /**
  * 类目的上架模板（templates/vc/，按类目ID路径从末级往上找）；没有模板或读取失败时返回 null，按原来的默认规则发布
  */
@@ -463,8 +564,11 @@ async function templateFor(target, log, loadTemplate) {
  * 发布单个条目到 VC 自营店铺
  * @param {{imageMakers?: {main?: Function, detail?: Function, transparent?: Function, localTransparent?: Function}, readLocalImages?: (item: object) => Promise<object|null>,
  *   landTimeoutMs?: number, applyRetryMs?: number,
- *   leafCache?: Map<string, object[]>, loadTemplate?: (cateList: string[]) => Promise<object|null>, takenSkus?: Set<string>}} [deps]
- *   leafCache：读到的子类目（类目ID → 子类目），默认整个运行期共用一份；loadTemplate：读上架模板（测试时替换）
+ *   leafCache?: Map<string, object[]>, brandCategoryCache?: Map<string, object>,
+ *   loadTemplate?: (cateList: string[]) => Promise<object|null>, loadCatalog?: () => Promise<{catalog: object}>,
+ *   takenSkus?: Set<string>}} [deps]
+ *   leafCache：读到的子类目（类目ID → 子类目），默认整个运行期共用一份；brandCategoryCache：品牌+源类目 → 已验证的授权同类目；
+ *   loadTemplate：读上架模板（测试时替换）；loadCatalog：读全部模板目录（匹配同类目用，测试时替换）
  *   takenSkus：已经记给别的商品的 SKU（上架总表记录里的自动加上），按商品名称兜底找 SKU 时不再选它们
  * @returns {Promise<{status: 'published'|'filled'|'need_action'|'failed'|'throttle', message: string, target?: object, tabId?: number,
  *   skuIds?: string[], listing?: import('../shared/master-sheet.js').PublishListing}>}
@@ -480,7 +584,9 @@ export async function publishVcItem(
     landTimeoutMs = LAND_TIMEOUT_MS,
     applyRetryMs = APPLY_LIST_RETRY_MS,
     leafCache = sharedLeafCache,
+    brandCategoryCache = sharedBrandCategoryCache,
     loadTemplate = loadVcTemplate,
+    loadCatalog = loadVcCatalog,
     takenSkus = new Set(),
   } = {},
 ) {
@@ -494,20 +600,41 @@ export async function publishVcItem(
     return { status: 'need_action', message: `本地主图读取失败：${e.message}`, target: picked.target };
   }
   try {
-    return await publishWithImages(item, settings, log, { picked, localImages, imageMakers, landTimeoutMs, applyRetryMs, leafCache, loadTemplate, takenSkus });
+    return await publishWithImages(item, settings, log, {
+      picked,
+      localImages,
+      imageMakers,
+      landTimeoutMs,
+      applyRetryMs,
+      leafCache,
+      brandCategoryCache,
+      loadTemplate,
+      loadCatalog,
+      takenSkus,
+    });
   } finally {
     localImages?.release();
   }
 }
 
-async function publishWithImages(item, settings, log, { picked, localImages, imageMakers, landTimeoutMs, applyRetryMs, leafCache, loadTemplate, takenSkus }) {
-  const template = await templateFor(picked.target, log, loadTemplate);
+async function publishWithImages(
+  item,
+  settings,
+  log,
+  { picked, localImages, imageMakers, landTimeoutMs, applyRetryMs, leafCache, brandCategoryCache, loadTemplate, loadCatalog, takenSkus },
+) {
+  // 同一批里已经验证过该品牌在源类目未授权、需改用同类目：直接用已验证的同类目，省掉一次无效打开
+  const cachedBrand = lookupCachedBrandCategory(picked.target, brandCategoryCache);
+  const baseTarget = cachedBrand ? cachedBrand.target : picked.target;
+  if (cachedBrand) log(cachedBrand.note);
+
+  const template = await templateFor(baseTarget, log, loadTemplate);
   const { blockers } = vcPreflight({ product: item.product, edits: item.edits, settings, template, localImages });
-  if (blockers.length) return { status: 'need_action', message: blockers.join('；'), target: picked.target };
+  if (blockers.length) return { status: 'need_action', message: blockers.join('；'), target: baseTarget };
   // 之前已经读到过这个类目的子类目（不是末级类目）：直接换成子类目，不再打开会报错的发布页
   const leafArgs = { product: item.product, edits: item.edits, log, cache: leafCache };
-  const known = await resolveLeafTarget({ ...leafArgs, target: picked.target });
-  if (known.error) return { status: 'need_action', message: known.error, target: picked.target };
+  const known = await resolveLeafTarget({ ...leafArgs, target: baseTarget });
+  if (known.error) return { status: 'need_action', message: known.error, target: baseTarget };
   const { target } = known;
 
   const timer = createStopwatch();
@@ -531,10 +658,32 @@ async function publishWithImages(item, settings, log, { picked, localImages, ima
   const first = await publishInVcTab(tab, item, settings, log, target, ctx);
   // 用记下的子类目打开后仍报不是末级类目：清掉记录，从源类目重新选
   if (first.notLeaf && known.changed) forgetLeaf(leafCache, target.cateList);
-  const retryFrom = known.changed ? picked.target : target;
-  const result = first.notLeaf
-    ? await retryWithLeaf(tab, item, settings, log, { ...leafArgs, target: retryFrom }, ctx)
-    : withLeafNote(first, known.note);
+  if (first.brandMismatch && cachedBrand) forgetBrandCategory(brandCategoryCache, picked.target.brandId, picked.target.categoryId);
+  const retryFrom = known.changed ? baseTarget : target;
+  const autoNote = [cachedBrand?.note, known.note].filter(Boolean).join('；');
+  let result;
+  if (first.notLeaf) {
+    result = await retryWithLeaf(tab, item, settings, log, { ...leafArgs, target: retryFrom }, ctx);
+  } else if (first.brandMismatch) {
+    result = await retryWithBrandCategory(
+      tab,
+      item,
+      settings,
+      log,
+      {
+        sourceTarget: picked.target,
+        categoryText: first.categoryText || '',
+        authBrands: first.authBrands ?? [],
+        cache: brandCategoryCache,
+        loadCatalog,
+        loadTemplate,
+      },
+      ctx,
+    );
+  } else {
+    result = withLeafNote(cleanResult(first), autoNote);
+  }
+  result = cleanResult(result);
   images.cancel();
   log(`耗时：${timer.summary()}`);
   if (!result.tabId) await closeTab(tab.id);

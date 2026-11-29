@@ -3,7 +3,7 @@
 // 这里照抄抽屉脚本（src/inject/backend-vc-drawer.js 的 plannedValue / pickText / 各控件取数）的规则，结果和发布时一致
 import { normSkuLabel as norm, plannedKey } from './sku-attrs.js';
 import { isExactQuantity, skuQuantityKey, skuQuantityValue, unitFromSpec } from './sku-quantity.js';
-import { BUILTIN_ATTR_DEFAULTS } from './vc-plan.js';
+import { builtinAttrDefaultsFor } from './vc-plan.js';
 import { parseAttrDefaults } from './settings.js';
 import { formatNumberParts, numberSegments } from './attr-numbers.js';
 
@@ -84,7 +84,7 @@ export function skuValueSources(product, edits, settings) {
   return {
     overrides: edits?.attrOverrides ?? {},
     params: Object.fromEntries((product?.params ?? []).map((p) => [p.name, p.value])),
-    defaults: { ...BUILTIN_ATTR_DEFAULTS, ...parseAttrDefaults(settings?.attrDefaultsText) },
+    defaults: { ...builtinAttrDefaultsFor(product), ...parseAttrDefaults(settings?.attrDefaultsText) },
   };
 }
 

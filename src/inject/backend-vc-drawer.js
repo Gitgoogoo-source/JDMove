@@ -49,17 +49,41 @@
     return GENERIC_PLACEHOLDER_RE.test(hint) ? SPEC_LABEL : hint;
   }
 
+  /** 抽屉 / 行内规格里的顶层动态字段容器 */
+  function topComponents(container) {
+    return qsa('.shop-dynamic-component', container).filter(
+      (c) => !(c.parentElement && c.parentElement.closest('.shop-dynamic-component')),
+    );
+  }
+
+  function parseComponentField(root) {
+    const t = root.querySelector('.shop-dynamic-component-title');
+    if (t) return { root, label: textOf(t).replace(/[*＊]/g, '').replace(/重要$/, '').trim(), required: t.classList.contains('is-required-star') };
+    const structured = !!root.querySelector('.sale-base-group, .sale-number-units');
+    return { root, label: qsa('input', root).length ? untitledLabel(root) : '', required: structured };
+  }
+
   /** 抽屉 / 行内规格里的字段。行内规格没有必填星号：规格组合（数量 + 单位）当必填，文字说明选填 */
   function fieldsOf(container) {
-    return qsa('.shop-dynamic-component', container)
-      .filter((c) => !(c.parentElement && c.parentElement.closest('.shop-dynamic-component')))
-      .map((root) => {
-        const t = root.querySelector('.shop-dynamic-component-title');
-        if (t) return { root, label: textOf(t).replace(/[*＊]/g, '').replace(/重要$/, '').trim(), required: t.classList.contains('is-required-star') };
-        const structured = !!root.querySelector('.sale-base-group, .sale-number-units');
-        return { root, label: qsa('input', root).length ? untitledLabel(root) : '', required: structured };
-      })
-      .filter((f) => f.label);
+    return topComponents(container).map(parseComponentField).filter((f) => f.label);
+  }
+
+  /** 抽屉宽度大于视口时，第一列（如 31404 的是否印花/包装形式、52259 的包数/层数）会被横向裁切并懒卸载 DOM；重置横向滚动确保可见 */
+  function resetHorizontalScroll(container) {
+    for (const el of [container, ...qsa('.jd-drawer__body, .jd-scrollbar__wrap', container)]) {
+      if (el && typeof el.scrollLeft === 'number' && el.scrollLeft > 0) el.scrollLeft = 0;
+    }
+  }
+
+  /** 确保某个动态字段已被京麦挂载出标题与控件（被视口裁切时滚入视口并短暂等待渲染） */
+  async function ensureFieldMounted(root) {
+    const mounted = () => root.querySelector('.shop-dynamic-component-title, input, textarea, .jd-select-v2, .jd-select');
+    const rect = typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
+    const clipped = rect && (rect.left < 0 || rect.top < 0);
+    if (!mounted() || clipped) {
+      if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'center', inline: 'center' });
+      if (!mounted()) await waitFor(mounted, { timeout: 1200, interval: 80 });
+    }
   }
 
   const CLASSIC_OPTION = '.jd-select-dropdown__item';
@@ -223,7 +247,7 @@
       const list = popup ? visibleOptions(V2_OPTION, popup) : visibleOptions(V2_OPTION).filter((el) => !before.has(el));
       return list.length ? list : null;
     };
-    wrapper.scrollIntoView({ block: 'nearest' });
+    wrapper.scrollIntoView({ block: 'nearest', inline: 'center' });
     click(wrapper);
     let items = await waitFor(options, { timeout: 1600 });
     if (!items && combo && !expanded()) {
@@ -383,9 +407,14 @@
 
   /** 逐个字段填写；返回填好的、必填但还空着的 */
   async function fillFields(container, ctx) {
+    resetHorizontalScroll(container);
     const filled = [];
     const missing = [];
-    for (const field of fieldsOf(container)) {
+    for (const root of topComponents(container)) {
+      await ensureFieldMounted(root);
+      const field = parseComponentField(root);
+      if (!field.label) continue;
+      if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       let done = false;
       try {
         done = await fillField(field, ctx);
@@ -446,11 +475,19 @@
     if (tile) return fillInlineSpec(tile, { values, units, desc });
     if (!trigger) return { opened: false, confirmed: false, filled: [], missing: [], errors: ['找不到单元格'] };
     const before = new Set(qsa('.jd-drawer').filter(visible));
-    trigger.scrollIntoView({ block: 'center' });
+    trigger.scrollIntoView({ block: 'center', inline: 'center' });
     click(trigger);
-    const drawer = await waitFor(() => qsa('.jd-drawer').find((d) => visible(d) && !before.has(d)), { timeout: 5000 });
+    let drawer = await waitFor(() => qsa('.jd-drawer').find((d) => visible(d) && !before.has(d)), { timeout: 3500 });
+    if (!drawer) {
+      // 较窄视口下 SKU属性 单元格可能被右侧粘性“操作”列遮挡：将表格横向容器滚到该格再点一次
+      const cell = trigger.closest && trigger.closest('td');
+      if (cell && typeof cell.scrollIntoView === 'function') cell.scrollIntoView({ block: 'center', inline: 'center' });
+      click(trigger);
+      drawer = await waitFor(() => qsa('.jd-drawer').find((d) => visible(d) && !before.has(d)), { timeout: 3000 });
+    }
     if (!drawer) return { opened: false, confirmed: false, filled: [], missing: [], errors: ['抽屉没有打开'] };
     await sleep(500);
+    resetHorizontalScroll(drawer);
     const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(tr, values, quantityFields, useRecognizedPack) : {};
     const { filled, missing } = await fillFields(drawer, { values, units, desc, quantityFields, fallbackNumbers });
     if (column === 'ShopSkuAttributeCommon' && missing.length) return { opened: true, confirmed: false, filled, missing, errors: [] };

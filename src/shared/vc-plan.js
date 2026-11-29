@@ -30,7 +30,14 @@ const UNIT_WORDS = ['箱', '提', '包', '袋', '盒', '瓶', '罐', '桶', '支
 const DEFAULT_SALE_UNIT = '件';
 const PACK_PARAM_NAMES = ['包装形式', '包装', '包装方式'];
 // 内置属性默认值：源商品没有该属性时才用；设置里的「属性默认值」和编辑里的属性覆盖优先
-export const BUILTIN_ATTR_DEFAULTS = Object.freeze({ 适用场景: '通用' });
+export const BUILTIN_ATTR_DEFAULTS = Object.freeze({ 适用场景: '通用', 是否印花: '无印花' });
+
+// 标题明确写了“印花”（且非“无印花”）时，内置默认值优先判“印花”；采集参数/用户设置/属性覆盖仍优先于它
+const PRINTED_TITLE_RE = /(?<!无)印花/;
+export const builtinAttrDefaultsFor = (product) =>
+  PRINTED_TITLE_RE.test(String(product?.title ?? ''))
+    ? { ...BUILTIN_ATTR_DEFAULTS, 是否印花: '印花' }
+    : BUILTIN_ATTR_DEFAULTS;
 
 const positive = (v) => {
   const n = Number(v);
@@ -179,7 +186,7 @@ const PROP_BLOCKER_PREFIX = '必填属性未匹配';
 
 /** 属性取值来源：编辑里的属性覆盖 > 源商品参数；默认值：内置 < 设置里的属性默认值 < 属性覆盖 */
 function propSource(product, edits, settings) {
-  const attrDefaults = { ...BUILTIN_ATTR_DEFAULTS, ...parseAttrDefaults(settings.attrDefaultsText) };
+  const attrDefaults = { ...builtinAttrDefaultsFor(product), ...parseAttrDefaults(settings.attrDefaultsText) };
   const overrides = edits.attrOverrides ?? {};
   const overrideParams = Object.entries(overrides).map(([name, value]) => ({ name, value }));
   return {

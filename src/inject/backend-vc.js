@@ -362,10 +362,165 @@
     };
   }
 
+  // ---------- 品牌授权校验（产品线） ----------
+  // 直接带 bId 打开 vcProductPublish 时，若账号下有该类目（绑在别的品牌下），页面不会报打不开，
+  // 而是按 bId 预填品牌框；点开品牌下拉框时页面才调 queryBrandList 拉取该类目真正授权的品牌列表。
+  // 提前核对一次，未授权时在上传图片/填表前立刻拦截或切换同类目，避免提交时才报 bCode 4010156。
+  const BRAND_LIST_API_RE = /[?&]api=dsm\.wareshopv2\.ware\.WareBrandService\.queryBrandList(?:&|$)/;
+  const BRAND_OPTION_RE = /^(.*?)\[(\d+)\]/;
+  const BRAND_DOM_FALLBACK_MS = 1500;
+  const DEFAULT_BRAND_PAGE_SIZE = 50;
+
+  function parseBrandListBody(text) {
+    let body = null;
+    try {
+      body = JSON.parse(String(text || ''));
+    } catch {
+      return null;
+    }
+    if (!body || typeof body !== 'object' || String(body.code) !== '200') return null;
+    const d = body.data;
+    const list = Array.isArray(d && d.data) ? d.data : Array.isArray(d) ? d : null;
+    if (!list) return null;
+    const brands = list
+      .filter((x) => x && x.brandId != null)
+      .map((x) => ({ id: String(x.brandId).trim(), name: String(x.brandName || '').trim() }));
+    const total = Number(d && d.totalCount);
+    const pageSize = Number(d && d.pageSize);
+    const complete = Number.isFinite(total) && total >= 0
+      ? total <= list.length
+      : Number.isFinite(pageSize) && pageSize > 0
+        ? list.length < pageSize
+        : list.length < DEFAULT_BRAND_PAGE_SIZE;
+    return { brands, totalCount: Number.isFinite(total) ? total : null, complete };
+  }
+
+  function installBrandListCapture() {
+    const responses = [];
+    const restores = [];
+    const record = (text, url) => {
+      if (!BRAND_LIST_API_RE.test(String(url || ''))) return;
+      const parsed = parseBrandListBody(text);
+      if (parsed) responses.push(parsed);
+    };
+    if (typeof XMLHttpRequest !== 'undefined') {
+      const origSend = XMLHttpRequest.prototype.send;
+      restores.push(() => (XMLHttpRequest.prototype.send = origSend));
+      XMLHttpRequest.prototype.send = function send(body) {
+        this.addEventListener('load', () => {
+          try {
+            record(this.responseText, this.responseURL);
+          } catch {
+            /* 非文本响应忽略 */
+          }
+        });
+        return origSend.call(this, body);
+      };
+    }
+    if (typeof window.fetch === 'function') {
+      const origFetch = window.fetch;
+      restores.push(() => (window.fetch = origFetch));
+      window.fetch = function fetchWithBrandCapture(...args) {
+        return origFetch.apply(window, args).then((res) => {
+          if (/json|text/.test(res.headers.get('content-type') || '')) res.clone().text().then((t) => record(t, res.url), () => undefined);
+          return res;
+        });
+      };
+    }
+    return { responses, restore: () => [...restores].reverse().forEach((fn) => fn()) };
+  }
+
+  function brandDropdownItems(input) {
+    const id = input.getAttribute && input.getAttribute('aria-controls');
+    const listEl = id && typeof document.getElementById === 'function' ? document.getElementById(id) : null;
+    const items = listEl ? qsa('li.jd-select-dropdown__item', listEl).filter(visible) : qsa('li.jd-select-dropdown__item').filter(visible);
+    return items.filter((li) => BRAND_OPTION_RE.test(textOf(li)));
+  }
+
+  function parseBrandOption(li) {
+    const m = textOf(li).match(BRAND_OPTION_RE);
+    return m ? { id: m[2], name: m[1].trim() } : null;
+  }
+
+  function closeBrandDropdown(input) {
+    try {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    } catch {
+      /* 某些模拟环境没有 KeyboardEvent */
+    }
+    if (input.getAttribute && input.getAttribute('aria-expanded') === 'true') click(input);
+    if (typeof input.blur === 'function') input.blur();
+  }
+
+  /**
+   * 核对当前发布页类目是否授权了指定品牌的产品线
+   * @param {{brandId: number|string, timeoutMs?: number}} input
+   * @returns {Promise<{ok: boolean, authorized: boolean|null, brands: {id: string, name: string}[], complete: boolean, reason?: string}>}
+   *   authorized: true 已授权；false 明确未授权（已读完该类目全部授权品牌）；null 无法判断（如超过分页上限或下拉未响应，不误拦）
+   */
+  async function vcCheckBrandAuth({ brandId, timeoutMs = 5000 } = {}) {
+    const want = String(brandId ?? '').trim();
+    if (!want) return { ok: true, authorized: null, brands: [], complete: false, reason: '缺少品牌ID' };
+    const api = B.getFApi();
+    const inst = api && api.fields().includes('brandId') ? api.el('brandId') : null;
+    const root = inst && inst.$el;
+    const input = root && root.querySelector('input[role="combobox"], input.jd-input__inner');
+    if (!input || input.disabled) return { ok: true, authorized: null, brands: [], complete: false, reason: '品牌下拉框不可交互' };
+
+    const capture = installBrandListCapture();
+    let result = null;
+    try {
+      if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ block: 'center' });
+      const openedAt = Date.now();
+      click(input);
+      // 优先等 queryBrandList 接口返回，避免读到页面初始化按 bId 预填的旧 DOM 选项；
+      // 若页面缓存了品牌列表未发请求，等 BRAND_DOM_FALLBACK_MS 后再读可见下拉项
+      const hit = await waitFor(
+        () => {
+          if (capture.responses.length) return { source: 'api', ...capture.responses.at(-1) };
+          if (Date.now() - openedAt >= BRAND_DOM_FALLBACK_MS) {
+            const domBrands = brandDropdownItems(input).map(parseBrandOption).filter(Boolean);
+            if (domBrands.length) return { source: 'dom', brands: domBrands, complete: domBrands.length < DEFAULT_BRAND_PAGE_SIZE };
+          }
+          return null;
+        },
+        { timeout: timeoutMs, interval: 100 },
+      );
+      if (!hit) {
+        closeBrandDropdown(input);
+        return { ok: true, authorized: null, brands: [], complete: false, reason: '未读到授权品牌列表' };
+      }
+      const found = hit.brands.some((b) => b.id === want);
+      const authorized = found ? true : hit.complete ? false : null;
+      if (authorized === true) {
+        const matchLi = await waitFor(
+          () => brandDropdownItems(input).find((li) => (parseBrandOption(li) || {}).id === want),
+          { timeout: 400, interval: 80 },
+        );
+        if (matchLi) click(matchLi);
+        else closeBrandDropdown(input);
+      } else {
+        closeBrandDropdown(input);
+      }
+      await sleep(150);
+      result = {
+        ok: true,
+        authorized,
+        brands: hit.brands,
+        complete: !!hit.complete,
+        ...(authorized === null ? { reason: '授权品牌超过单页上限，跳过预检' } : {}),
+      };
+    } finally {
+      capture.restore();
+    }
+    return result;
+  }
+
   Object.assign(B, {
     __vc: true,
     vcUtil: { optionsOf, vcSkuRows, cellOf, aiRecState },
     vcStatus,
+    vcCheckBrandAuth,
     vcSetFields,
     vcPayloadCheck,
     vcSetErp,

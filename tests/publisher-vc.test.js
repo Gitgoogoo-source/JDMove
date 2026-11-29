@@ -109,7 +109,7 @@ test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按�
   assert.equal(opened, 'https://wares-jdm.jd.com/vcProductPublish/?bId=17519&publishPageType=1&locType=0&categoryId=31403');
   const order = [...new Set(page.methods())];
   assert.deepEqual(order, [
-    'vcStatus', 'getFormSchema', 'vcSetFields', 'vcSetErp', 'setProps', 'vcPutImages', 'vcRecognize', 'setDescriptionHtml',
+    'vcStatus', 'vcCheckBrandAuth', 'getFormSchema', 'vcSetFields', 'vcSetErp', 'setProps', 'vcPutImages', 'vcRecognize', 'setDescriptionHtml',
     'vcFillSpec', 'vcSetSkuRow', 'vcFillSkuAttrs', 'vcSkuRowState', 'vcValidate', 'vcPayloadCheck',
   ]);
   assert.ok(!page.methods().includes('runAction'), '只填写不保存');
@@ -692,4 +692,130 @@ test('业务繁忙失败表保留业务码和跟踪号', async () => {
   const res = await publishVcItem(vcItem(), settings({ action: 'submit_on' }), () => {}, { imageMakers: makers });
   assert.equal(res.status, 'failed');
   assert.match(res.message, /业务繁忙.*code 201.*bCode 10001.*trace-id example/);
+});
+
+// ---------- 产品线未授权（如 31401 婴童乳霜纸未授权维达 17519）→ 自动切换到已授权同类目 ----------
+
+const BABY_CREAM_CATALOG = {
+  entries: [
+    { categoryId: '31401', categoryName: '婴童乳霜纸', path: '母婴 > 婴童洗护 > 婴童乳霜纸', leafIds: ['31401'], file: '31401.json' },
+    { categoryId: '52259', categoryName: '乳霜纸', path: '家庭清洁/纸品 > 清洁纸品 > 乳霜纸', leafIds: ['52259'], file: '52259.json' },
+    { categoryId: '15908', categoryName: '抽纸', path: '家庭清洁/纸品 > 清洁纸品 > 抽纸', leafIds: ['31403', '31404'], file: '15908.json' },
+  ],
+  byId: new Map([
+    ['31401', { categoryId: '31401', categoryName: '婴童乳霜纸', isLeaf: true, path: [{ id: '1319', name: '母婴' }, { id: '1527', name: '婴童洗护' }, { id: '31401', name: '婴童乳霜纸' }], capturedAt: '2026-11-09T00:00:00Z' }],
+    ['52259', { categoryId: '52259', categoryName: '乳霜纸', isLeaf: true, path: [{ id: '15901', name: '家庭清洁/纸品' }, { id: '15902', name: '清洁纸品' }, { id: '52259', name: '乳霜纸' }], capturedAt: '2026-11-09T00:00:00Z' }],
+    ['15908', { categoryId: '15908', categoryName: '抽纸', isLeaf: false, publishCategoryId: '31403', path: [{ id: '15901', name: '家庭清洁/纸品' }, { id: '15902', name: '清洁纸品' }, { id: '15908', name: '抽纸' }], leafChildren: [{ id: '31403', name: '常规抽纸' }, { id: '31404', name: '乳霜纸' }], capturedAt: '2026-11-09T00:00:00Z' }],
+  ]),
+};
+
+function babyCreamItem(edits = { vc: { ...PRICES, erpCode: 'zhanghaosen.9' } }) {
+  const base = vcItem(edits);
+  return {
+    ...base,
+    id: '100262527191',
+    skuId: '100262527191',
+    url: 'https://item.jd.com/100262527191.html',
+    product: {
+      ...base.product,
+      skuId: '100262527191',
+      title: '维达（Vinda）抽纸 兔兔柔保湿纸4层30抽*30包M码 线条小狗 婴儿乳霜纸云柔巾',
+      crumbs: ['母婴', '婴童洗护', '婴童乳霜纸'],
+      leafCategory: '婴童乳霜纸',
+      vc: { ...base.product.vc, cateIds: ['1319', '1527', '31401'], brandId: 17519 },
+    },
+  };
+}
+
+test('publishVcItem: 31401 未授权维达[17519] → 预检秒拦并自动切到抽纸>乳霜纸[31404]发布成功，同批第二个商品直接复用缓存', async () => {
+  let fake;
+  const currentUrl = () => [...fake.tabs.values()][0]?.url ?? '';
+  const page = vcPage({
+    vcStatus: () => ({
+      page: 'vc_publish',
+      ready: true,
+      categoryText: /categoryId=31401/.test(currentUrl())
+        ? '母婴[1319] > 婴童洗护[1527] > 婴童乳霜纸[31401]'
+        : '家庭清洁/纸品[15901] > 清洁纸品[15902] > 抽纸[15908] > 乳霜纸[31404]',
+    }),
+    vcCheckBrandAuth: () =>
+      /categoryId=31401/.test(currentUrl())
+        ? { ok: true, authorized: false, complete: true, brands: [{ id: '14917', name: '润本（RUNBEN）' }] }
+        : { ok: true, authorized: true, complete: true, brands: [{ id: '17519', name: '维达（Vinda）' }] },
+    runAction: { ok: true, skuIds: ['100999888777'] },
+  });
+  fake = installFakeChrome({ backend: page.backend });
+  const cache = new Map();
+  const deps = {
+    imageMakers: makers,
+    brandCategoryCache: cache,
+    loadCatalog: async () => ({ catalog: BABY_CREAM_CATALOG, errors: [] }),
+    loadTemplate: async () => null,
+  };
+
+  const res1 = await publishVcItem(babyCreamItem(), settings({ action: 'publish' }), () => {}, deps);
+  assert.equal(res1.status, 'published', res1.message);
+  assert.equal(res1.target.categoryId, '31404');
+  assert.deepEqual(res1.target.cateList, ['15901', '15902', '15908', '31404']);
+  assert.match(res1.message, /原类目「婴童乳霜纸」\[31401\] 未授权品牌 17519，已自动改用同类目/);
+  assert.equal(page.methods().filter((m) => m === 'vcPutImages').length, 3, '31401 未授权前不上传图片，只在 31404 上传一轮');
+
+  // 第二个同源类目商品：直接从缓存打开 31404，不再先开 31401
+  const createdBefore = fake.calls.filter((c) => c.op === 'tabs.create').length;
+  const res2 = await publishVcItem(babyCreamItem(), settings({ action: 'publish' }), () => {}, deps);
+  assert.equal(res2.status, 'published', res2.message);
+  assert.equal(res2.target.categoryId, '31404');
+  const secondOpened = fake.calls.filter((c) => c.op === 'tabs.create')[createdBefore].url;
+  assert.match(secondOpened, /categoryId=31404/);
+});
+
+test('publishVcItem: 预检无法判断时，提交返回 bCode 4010156 仍能自动切到授权同类目重发成功', async () => {
+  let fake;
+  const currentUrl = () => [...fake.tabs.values()][0]?.url ?? '';
+  const err4010156 = JSON.stringify({
+    code: 201,
+    bCode: '4010156',
+    msg: '匹配产品线异常！请核对此账号下是否授权类目婴童乳霜纸（31401）维达（Vinda）（17519）产品线授权。',
+    'dsm-trace-id': '9246681.41661.17959360193330240',
+  });
+  const page = vcPage({
+    vcCheckBrandAuth: () =>
+      /categoryId=31401/.test(currentUrl())
+        ? { ok: true, authorized: null, complete: false, brands: [] }
+        : /categoryId=52259/.test(currentUrl())
+          ? { ok: true, authorized: true, complete: true, brands: [{ id: '17519', name: '维达（Vinda）' }] }
+          : { ok: true, authorized: false, complete: true, brands: [] },
+    runAction: () =>
+      /categoryId=31401/.test(currentUrl())
+        ? { ok: false, messages: ['发布商品失败：匹配产品线异常'], saveResponses: [err4010156] }
+        : { ok: true, skuIds: ['100999888778'] },
+  });
+  fake = installFakeChrome({ backend: page.backend });
+  const res = await publishVcItem(babyCreamItem(), settings({ action: 'publish' }), () => {}, {
+    imageMakers: makers,
+    brandCategoryCache: new Map(),
+    loadCatalog: async () => ({ catalog: BABY_CREAM_CATALOG, errors: [] }),
+    loadTemplate: async () => null,
+  });
+  assert.equal(res.status, 'published', res.message);
+  assert.equal(res.target.categoryId, '52259', '31404 未授权时顺延命中 52259');
+});
+
+test('publishVcItem: 手动指定的类目未授权品牌时不悄悄改类目，立刻标为需处理并提示授权品牌和建议同类目', async () => {
+  const page = vcPage({
+    vcCheckBrandAuth: { ok: true, authorized: false, complete: true, brands: [{ id: '14917', name: '润本（RUNBEN）' }] },
+  });
+  installFakeChrome({ backend: page.backend });
+  const item = babyCreamItem({ vc: { ...PRICES, erpCode: 'zhanghaosen.9' }, cateList: [1319, 1527, 31401], cateName: '母婴 > 婴童洗护 > 婴童乳霜纸' });
+  const res = await publishVcItem(item, settings({ action: 'publish' }), () => {}, {
+    imageMakers: makers,
+    brandCategoryCache: new Map(),
+    loadCatalog: async () => ({ catalog: BABY_CREAM_CATALOG, errors: [] }),
+    loadTemplate: async () => null,
+  });
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /手动指定的类目「婴童乳霜纸」\[31401\] 未授权品牌 17519/);
+  assert.match(res.message, /润本（RUNBEN）\[14917\]/);
+  assert.match(res.message, /31404/);
+  assert.ok(!page.methods().includes('vcPutImages'), '未授权时提前拦下，不白传图片');
 });

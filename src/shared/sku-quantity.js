@@ -25,6 +25,7 @@ export const COUNT_UNIT_FALLBACKS = Object.freeze({
 const SPEC_SELECT_UNITS = ['层', '抽', '片'];
 const SELECT_UNIT_RE = new RegExp(`(${SPEC_SELECT_UNITS.join('|')})(?:及?(?:以上|以下))?$`);
 const NUMBER_WITH_UNIT_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*([a-z\u4e00-\u9fff]*)$/i;
+const BOUND_LABEL_RE = /^(?:[<>≤≥]=?\s*(\d+(?:\.\d+)?)\s*([a-z\u4e00-\u9fff]*)|(\d+(?:\.\d+)?)\s*([a-z\u4e00-\u9fff]+?)及?(?:以上|以下))$/i;
 
 /**
  * 从规格拆出的单位表里按优先级找允许的单位（先精确匹配，再走纸品近义单位兜底）
@@ -91,6 +92,20 @@ function selectQuantityValue(attr, raw, units) {
       if (normExact) return normExact.label;
       const range = rangeOption(options, normalized);
       if (range !== undefined) return range?.label ?? '';
+    }
+    // 跨类目改派时，原类目填过的区间值（如 31401 的“4层及以上”）切到精确选项类目（31404 的 1层..12层）按规格或下界还原
+    const bound = BOUND_LABEL_RE.exec(text);
+    if (bound) {
+      const fromSpec = unitFromSpec(units, [selectUnit]);
+      const specCandidate = fromSpec ? `${fromSpec.amount}${fromSpec.unit}` : '';
+      const specExact = specCandidate && options.find((o) => toHalfWidth(o.label).trim() === specCandidate);
+      if (specExact) return specExact.label;
+      const boundNum = Number(bound[1] ?? bound[3]);
+      const boundUnit = bound[2] ?? bound[4] ?? '';
+      if (Number.isFinite(boundNum) && boundNum > 0 && (!boundUnit || boundUnit === selectUnit || (COUNT_UNIT_FALLBACKS[selectUnit] ?? []).includes(boundUnit))) {
+        const boundExact = options.find((o) => toHalfWidth(o.label).trim() === `${boundNum}${selectUnit}`);
+        if (boundExact) return boundExact.label;
+      }
     }
   }
   const range = rangeOption(options, text);
