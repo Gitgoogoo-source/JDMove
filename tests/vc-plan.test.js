@@ -403,3 +403,14 @@ test('buildVcPublishPlan: 销售单位按编辑里改过的包装形式推断（
   const untouched = buildVcPublishPlan({ product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [] } });
   assert.equal(untouched.logistics.unit, '包');
 });
+
+test('buildVcPublishPlan: 牙刷规格/标题缺少支数时，用“总支数”参数补齐 skuAttrUnits.支', () => {
+  const brush = {
+    ...product(),
+    title: '纳美宽头软毛牙刷 深洁齿缝超细刷毛 赠收纳盒',
+    params: [{ name: '总支数', value: '4支' }, { name: '刷毛分类', value: '软毛 超软毛' }],
+    variants: [{ skuId: '100437340966', values: { 规格: '宽头软毛' } }],
+  };
+  const plan = buildVcPublishPlan({ product: brush, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [] } });
+  assert.equal(plan.skuAttrUnits['支'], '4');
+});

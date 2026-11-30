@@ -56,11 +56,28 @@
     );
   }
 
+  function tipsMeta(root) {
+    const tips = root.querySelector('.shop-form-item-tips');
+    if (!tips || typeof tips.getAttribute !== 'function') return { label: '', required: false };
+    const raw = String(tips.getAttribute('requiredtips') || '').trim();
+    const label = raw.replace(/^(?:请输入|请选择|请填写|请设置)/, '').trim();
+    const required = tips.getAttribute('required') === 'true';
+    return { label, required };
+  }
+
   function parseComponentField(root) {
     const t = root.querySelector('.shop-dynamic-component-title');
-    if (t) return { root, label: textOf(t).replace(/[*＊]/g, '').replace(/重要$/, '').trim(), required: t.classList.contains('is-required-star') };
-    const structured = !!root.querySelector('.sale-base-group, .sale-number-units');
-    return { root, label: qsa('input', root).length ? untitledLabel(root) : '', required: structured };
+    const tips = tipsMeta(root);
+    if (t) {
+      const title = textOf(t).replace(/[*＊]/g, '').replace(/重要$/, '').trim();
+      return {
+        root,
+        label: title || tips.label,
+        required: t.classList.contains('is-required-star') || tips.required,
+      };
+    }
+    const structured = !!root.querySelector('.sale-base-group, .sale-number-units, .sale-structured-template, .sale-vc-unstructured');
+    return { root, label: qsa('input', root).length ? (untitledLabel(root) || tips.label) : tips.label, required: structured || tips.required };
   }
 
   /** 抽屉 / 行内规格里的字段。行内规格没有必填星号：规格组合（数量 + 单位）当必填，文字说明选填 */
@@ -68,18 +85,37 @@
     return topComponents(container).map(parseComponentField).filter((f) => f.label);
   }
 
-  /** 抽屉宽度大于视口时，第一列（如 31404 的是否印花/包装形式、52259 的包数/层数）会被横向裁切并懒卸载 DOM；重置横向滚动确保可见 */
+  /** 抽屉宽度大于视口时，第一列（如 31404 的是否印花/包装形式、16806 的批准文号/总净含量区间、16809 的刷头分类）会被横向裁切并懒卸载 DOM；重置横向滚动确保可见 */
   function resetHorizontalScroll(container) {
     for (const el of [container, ...qsa('.jd-drawer__body, .jd-scrollbar__wrap', container)]) {
       if (el && typeof el.scrollLeft === 'number' && el.scrollLeft > 0) el.scrollLeft = 0;
     }
   }
 
+  /** 抽屉固定宽（如 1082px 且右对齐）在窄视口下会向左溢出视口，导致第一列被 IntersectionObserver 卸载；临时限制为 100vw 并允许横向滚动，关闭后还原 */
+  function fitDrawerToViewport(drawer) {
+    const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 0;
+    const rect = typeof drawer.getBoundingClientRect === 'function' ? drawer.getBoundingClientRect() : null;
+    if (!vw || !rect || (rect.left >= 0 && rect.width <= vw)) return () => {};
+    const body = drawer.querySelector('.jd-drawer__body');
+    const saved = [
+      [drawer, 'maxWidth', drawer.style?.maxWidth ?? ''],
+      ...(body ? [[body, 'overflowX', body.style?.overflowX ?? '']] : []),
+    ];
+    if (drawer.style) drawer.style.maxWidth = '100vw';
+    if (body && body.style) body.style.overflowX = 'auto';
+    return () => {
+      for (const [el, prop, prev] of saved) if (el.style) el.style[prop] = prev;
+    };
+  }
+
   /** 确保某个动态字段已被京麦挂载出标题与控件（被视口裁切时滚入视口并短暂等待渲染） */
   async function ensureFieldMounted(root) {
     const mounted = () => root.querySelector('.shop-dynamic-component-title, input, textarea, .jd-select-v2, .jd-select');
     const rect = typeof root.getBoundingClientRect === 'function' ? root.getBoundingClientRect() : null;
-    const clipped = rect && (rect.left < 0 || rect.top < 0);
+    const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : Infinity;
+    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : Infinity;
+    const clipped = rect && (rect.left < 0 || rect.top < 0 || rect.right > vw || rect.bottom > vh);
     if (!mounted() || clipped) {
       if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'center', inline: 'center' });
       if (!mounted()) await waitFor(mounted, { timeout: 1200, interval: 80 });
@@ -343,6 +379,13 @@
     return key ? specValues[key] : null;
   }
 
+  function attrMaxLength(root, input) {
+    if (input.maxLength > 0) return input.maxLength;
+    const host = root.querySelector('.shop-form-item-tips');
+    const n = Number(host && typeof host.getAttribute === 'function' && host.getAttribute('attributelength'));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
   async function fillPlain(root, value, ctx) {
     const input = editable(root);
     if (!input) return false;
@@ -351,7 +394,8 @@
     const raw = value != null ? value : unit ? specUnitValue(ctx.units, unit) : null;
     if (raw == null) return false;
     let text = unit ? firstNumber(raw) : String(raw);
-    if (!unit && input.maxLength > 0) text = text.slice(0, input.maxLength);
+    const maxLen = !unit ? attrMaxLength(root, input) : 0;
+    if (maxLen > 0) text = text.slice(0, maxLen);
     if (!text) return false;
     commitInput(input, text);
     await sleep(100);
@@ -387,6 +431,10 @@
     if (root.querySelector('.jd-select-v2')) return fillSelectV2(root, selection, { exact });
     if (root.querySelector('.jd-select')) return fillClassic(root, selection, { exact });
     if (qsa('input', root).some((i) => i.readOnly)) return fillNumberPopover(root, value);
+    // 非结构化规格框（如牙膏“香型规格”）只用精确销售规格或当前规格文本，绝不模糊匹配成“香型”等普通参数
+    if (root.querySelector('.sale-vc-unstructured')) {
+      return fillPlain(root, exactSpecValue(label, ctx.specValues) || ctx.specText || null, ctx);
+    }
     const plainValue = exactSpecValue(label, ctx.specValues) ?? number ?? value;
     return fillPlain(root, plainValue, ctx);
   }
@@ -480,11 +528,11 @@
    * @param {'SaleDrawer'|'ShopSkuAttributeCommon'} column
    * @param {{rowIndex?: number, values?: Record<string, string>, units?: Record<string, string>, desc?: string}} plan
    */
-  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', specValues = null, quantityFields, useRecognizedPack }) {
+  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', specValues = null, specText = '', quantityFields, useRecognizedPack }) {
     const tr = vcSkuRows()[rowIndex];
     const trigger = tr && cellOf(tr, column);
     const tile = !trigger && tr && column === 'SaleDrawer' ? tr.querySelector('.sale-dimension-container .sale-tile') : null;
-    if (tile) return fillInlineSpec(tile, { values, units, desc, specValues });
+    if (tile) return fillInlineSpec(tile, { values, units, desc, specValues, specText });
     if (!trigger) return { opened: false, confirmed: false, filled: [], missing: [], errors: ['找不到单元格'] };
     const before = new Set(qsa('.jd-drawer').filter(visible));
     trigger.scrollIntoView({ block: 'center', inline: 'center' });
@@ -499,13 +547,18 @@
     }
     if (!drawer) return { opened: false, confirmed: false, filled: [], missing: [], errors: ['抽屉没有打开'] };
     await sleep(500);
-    resetHorizontalScroll(drawer);
-    const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(tr, values, quantityFields, useRecognizedPack) : {};
-    const { filled, missing } = await fillFields(drawer, { values, units, desc, specValues, quantityFields, fallbackNumbers });
-    if (column === 'ShopSkuAttributeCommon' && missing.length) return { opened: true, confirmed: false, filled, missing, errors: [] };
-    const result = await confirm(drawer);
-    const recognizedPack = filled.includes('包装规格') ? fallbackNumbers['包装规格'] : undefined;
-    return { opened: true, ...result, filled, missing, ...(recognizedPack && { recognizedPack }) };
+    const restoreDrawer = fitDrawerToViewport(drawer);
+    try {
+      resetHorizontalScroll(drawer);
+      const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(tr, values, quantityFields, useRecognizedPack) : {};
+      const { filled, missing } = await fillFields(drawer, { values, units, desc, specValues, specText, quantityFields, fallbackNumbers });
+      if (column === 'ShopSkuAttributeCommon' && missing.length) return { opened: true, confirmed: false, filled, missing, errors: [] };
+      const result = await confirm(drawer);
+      const recognizedPack = filled.includes('包装规格') ? fallbackNumbers['包装规格'] : undefined;
+      return { opened: true, ...result, filled, missing, ...(recognizedPack && { recognizedPack }) };
+    } finally {
+      restoreDrawer();
+    }
   }
 
   Object.assign(B, {

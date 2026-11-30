@@ -363,7 +363,8 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   ];
   const title = planTitle(product, edits, settings);
   const spec = parseSpecText(specTextOf(product));
-  const skuAttrUnits = mergeFallbackUnits(quantitiesByUnit(spec.quantities), [product?.title, product?.packList]);
+  const totalBranches = (product?.params ?? []).find((p) => p?.name === '总支数')?.value;
+  const skuAttrUnits = mergeFallbackUnits(quantitiesByUnit(spec.quantities), [product?.title, product?.packList, totalBranches]);
   const unit = settings.vc.saleUnit ? { unit: settings.vc.saleUnit, fromSettings: true } : inferSaleUnit(product, edits, spec);
   // 采购员 / 销售员 ERP：编辑里单独填的 > 编辑里共用的 > 设置里的默认 ERP
   const erp = vcErpCodes(edits.vc, settings.vc.erpCode);

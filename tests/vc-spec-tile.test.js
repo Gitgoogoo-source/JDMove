@@ -368,3 +368,127 @@ test('vcFillSpec：牙膏非结构化“香型规格”精确写入所选规格�
   assert.equal(bristleInput.value, '硬毛');
   assert.deepEqual(packQty.querySelectorAll('input').map((i) => i.value), ['4', '支']);
 });
+
+test('16806 牙膏真实发布页结构：行内香型规格、无标题总净含量区间（requiredtips）与窄视口抽屉第一列挂载', async () => {
+  // 1. 牙膏行内 .sale-tile > .sale-vc-unstructured：原维度名不是“香型规格”时仍填规格文本而不误填“香型”，并遵守 attributelength
+  const specInput = input('香型规格');
+  const tips = el('div.shop-form-item-tips.field-8888', {
+    getAttribute: (k) => (k === 'attributelength' ? '30' : null),
+  }, [el('div.sale-vc-unstructured', {}, [specInput])]);
+  const tile = el('div.sale-tile', {}, [el('div.shop-dynamic-component', {}, [tips])]);
+  const tr = el('tr', {}, [
+    el('td', {}, [el('div.sale-dimension-container', {}, [tile])]),
+    el('td', {}, [input('多个商品条形码请以英文分号间隔')]),
+  ]);
+  const specRes = await load({ body: el('body', {}, [el('table', {}, [tr])]), tr }).vcFillSpec({
+    values: { 香型: '茶香型' },
+    specValues: { 规格: '【99%高纯小苏打】美白清新120g' },
+    specText: '【99%高纯小苏打】美白清新120g',
+    units: { g: '120', 支: '1' },
+    desc: '99%高纯小苏打',
+  });
+  assert.equal(specRes.confirmed, true);
+  assert.equal(specInput.value, '【99%高纯小苏打】美白清新120g');
+
+  // 2. 牙膏 SKU属性抽屉：field-231034 的 .shop-dynamic-component-title 为空，靠 requiredtips="请输入总净含量" 识别并填区间下拉；
+  //    窄视口（769px < 1082px）下抽屉向左溢出，fitDrawerToViewport 钳制 maxWidth=100vw 后挂载第一列并确认关闭，退出后还原样式
+  const filingInput = input('请输入');
+  const filingSlot = el('div.shop-dynamic-component', {
+    getBoundingClientRect: () => ({ left: -281, top: 60, right: -26, bottom: 120, width: 255, height: 60 }),
+  });
+  const rangeSelect = nativeSelect(['40g及以下', '41-90g', '91-140g', '141-200g', '201g及以上']);
+  const untitledRange = el('div.shop-dynamic-component', {}, [
+    el('div.shop-dynamic-component-title'),
+    el('div.shop-form-item-tips.field-231034', {
+      getAttribute: (k) => ({ required: 'true', requiredtips: '请输入总净含量' }[k] ?? null),
+    }, [rangeSelect]),
+  ]);
+  const netPop = quantityPopover('', ['g', 'ml'], 'g');
+  const shelfPop = quantityPopover('', ['天', '个月', '年'], '年');
+  const packInput = el('div.jd-input-group', {}, [input('请输入'), el('span.jd-input-group__append', { ownText: '支' })]);
+  const drawerBody = el('div.jd-drawer__body', { style: { overflowX: '' } }, [
+    filingSlot,
+    skuField('总净含量', netPop.trigger),
+    untitledRange,
+    skuField('保质期', shelfPop.trigger),
+    skuField('包装数量', packInput),
+  ]);
+  const drawer = el('div.jd-drawer', {
+    shown: false,
+    style: { maxWidth: '' },
+    getBoundingClientRect: () => ({ left: -313, top: 0, right: 769, bottom: 812, width: 1082, height: 812 }),
+  }, [
+    drawerBody,
+    el('button', {
+      ownText: '确定',
+      onClick: () => {
+        if (filingInput.value && rangeSelect.querySelector('.is-has-model-value')?.textContent === '201g及以上') {
+          drawer.shown = false;
+        }
+      },
+    }),
+  ]);
+  // 模拟抽屉被钳制为 100vw 后，IntersectionObserver 将第一列挂载进 DOM
+  let maxWidthVal = '';
+  Object.defineProperty(drawer.style, 'maxWidth', {
+    get: () => maxWidthVal,
+    set: (v) => {
+      maxWidthVal = v;
+      if (v === '100vw' && !filingSlot.children.length) {
+        filingSlot.append(
+          el('div.shop-dynamic-component-title.is-required-star', { ownText: '批准文号/备案编号' }),
+          filingInput,
+        );
+      }
+    },
+  });
+  const drawerTrigger = el('button', { onClick: () => { drawer.shown = true; } });
+  const skuTr = el('tr', {}, [el('td', {}, [drawerTrigger])]);
+  const page = { body: el('body', {}, [skuTr, drawer, netPop.pop, shelfPop.pop]), tr: skuTr, drawerTrigger };
+  const util = {
+    sleep: async () => {},
+    qsa: (sel, root = page.body) => root.querySelectorAll(sel),
+    visible: (n) => !!(n && n.offsetParent),
+    textOf: (n) => (n ? String(n.textContent).replace(/\s+/g, ' ').trim() : ''),
+    norm: (s) => String(s ?? '').toLowerCase().replace(/[\s:：,，()（）\[\]【】*＊/、\-_.]/g, ''),
+    waitFor: async (fn) => {
+      for (let i = 0; i < 5; i += 1) {
+        const v = fn();
+        if (v) return v;
+      }
+      return null;
+    },
+    setNativeValue: (n, v) => { n.value = v; n.onInput?.(v); },
+    click: (n) => n.click(),
+    buttonByText: (label, root) => root.querySelectorAll('button').find((b) => b.textContent === label),
+  };
+  const backend = {
+    __vc: true,
+    getFApi: () => ({ getValue: () => null }),
+    util,
+    mediaUtil: { commitInput: (n, v) => (n.value = v) },
+    vcUtil: { vcSkuRows: () => [page.tr], cellOf: () => page.drawerTrigger },
+  };
+  class Ev {}
+  vm.runInNewContext(SRC, { window: { __JDMOVE__: { backend }, innerWidth: 769, innerHeight: 812 }, document: page.body, MouseEvent: Ev, KeyboardEvent: Ev });
+  const res = await backend.vcFillSkuAttrs({
+    values: {
+      '批准文号/备案编号': '浙国牙膏网备字2023000289 浙国牙膏网备字2023000190',
+      总净含量: '880g',
+      保质期: '3年',
+      包装数量: '6支',
+    },
+    quantityFields: {
+      numbers: { 总净含量: '880g', 保质期: '3年' },
+      select: { 总净含量: '201g及以上' },
+    },
+  });
+  assert.equal(res.confirmed, true);
+  assert.deepEqual([...res.missing], []);
+  assert.equal(filingInput.value, '浙国牙膏网备字2023000289 浙国牙膏网备字2023000190');
+  assert.equal(netPop.trigger.value, '880g');
+  assert.equal(rangeSelect.querySelector('.is-has-model-value')?.textContent, '201g及以上');
+  assert.equal(shelfPop.trigger.value, '3年');
+  assert.equal(packInput.querySelector('input').value, '6');
+  assert.equal(drawer.style.maxWidth, '', '关闭抽屉后还原内联宽度');
+});
