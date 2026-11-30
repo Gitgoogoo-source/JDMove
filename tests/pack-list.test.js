@@ -204,3 +204,37 @@ test('沐浴露模板的 mL(g) 区间同时接受容量和重量', () => {
     assert.equal(skuQuantityFields(attrs, { 总净含量: value }).select['总净含量'], '1000mL(g）以上');
   }
 });
+
+test('牙膏按清单与所选规格补齐总净含量与包装数量（单支、多支共重、赠牙刷套装、香型加号）', () => {
+  const toothpaste = (raw) => normalizeProduct({
+    skuId: '1001',
+    crumbs: ['个人护理', '口腔护理', '牙膏', '纳美（Namei）'],
+    wareInfo: { category_id: '16806' },
+    ...raw,
+  });
+  const mapOf = (p) => Object.fromEntries(p.params.map((x) => [x.name, x.value]));
+
+  for (const [label, raw, wantNet, wantQty] of [
+    ['单支规格无支字', { domTitle: '纳美小苏打牙膏120g*1支', packList: '牙膏120g*1', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【99%高纯小苏打】美白清新120g' }] } }, '120g', '1支'],
+    ['单支无乘数互相印证', { domTitle: '纳美色修美白牙膏120g', packList: '牙膏120g', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【持证丨色修美白】以紫修黄120g' }] } }, '120g', '1支'],
+    ['2支装', { domTitle: '纳美色修美白牙膏120g*2支', packList: '牙膏*2', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【色修美白】以紫修黄120g*2支' }] } }, '240g', '2支'],
+    ['香型带加号CP组合', { domTitle: '纳美色修+去烟渍牙膏120g*2支', packList: '牙膏*2', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【CP组合】色修+去烟渍120g*2支' }] } }, '240g', '2支'],
+    ['6支共880g显式总重', { domTitle: '纳美小苏打牙膏家庭6支装880g', packList: '牙膏*6', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【囤货全家福】小苏打6支共880g' }] } }, '880g', '6支'],
+    ['竹盐+海盐6支980g组合总重', { domTitle: '纳美小苏打牙膏家庭护龈6支980g', packList: '牙膏*6', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【爆款囤货】竹盐+海盐6支980g' }] } }, '980g', '6支'],
+    ['4支520g组合总重', { domTitle: '纳美小苏打牙膏4支520g', packList: '牙膏*4', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【减菌亮白】小苏打升级4支520g' }] } }, '520g', '4支'],
+    ['牙膏+赠牙刷套装', { domTitle: '纳美小苏打牙膏赠牙刷海盐套装480g', packList: '牙膏160gx3、牙刷x3', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【爆款套装】海盐160g*3支赠牙刷' }] } }, '480g', '3支'],
+    ['牙膏+去渍刷组合', { domTitle: '纳美去烟渍牙膏120g*2+去渍刷2支', packList: '牙膏120g*2、去渍刷2支', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【去烟渍】牙膏120g*2+去渍刷2支' }] } }, '240g', '2支'],
+    ['清单多克重牙膏相加', { domTitle: '纳美家庭装6支880g', packList: '海盐牙膏160g*4+白桃牙膏120g*2', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '【囤货全家福】小苏打6支共880g' }] } }, '880g', '6支'],
+  ]) {
+    const p = toothpaste(raw);
+    const m = mapOf(p);
+    assert.equal(m['总净含量'], wantNet, `${label}: 总净含量`);
+    assert.equal(m['包装数量'], wantQty, `${label}: 包装数量`);
+    assert.equal(withPackListParams(p), p, `${label}: 重复调用保持幂等`);
+  }
+
+  // 安全边界：数量/总量冲突、含克重赠品、歧义低克重（2支120g）不猜
+  assert.equal(mapOf(toothpaste({ packList: '牙膏160g*3', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '3支共400g' }] } }))['总净含量'], undefined);
+  assert.equal(mapOf(toothpaste({ packList: '牙膏120g*2+赠品牙膏50g' }))['总净含量'], undefined);
+  assert.equal(mapOf(toothpaste({ packList: '牙膏*2', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '2支120g' }] } }))['总净含量'], undefined);
+});

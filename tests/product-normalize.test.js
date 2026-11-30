@@ -198,6 +198,17 @@ test('按明确的备案或注册编号补化妆品类型，保留原值并跳�
   assert.equal(type([nonCosmeticLabel]), '非妆字号');
   assert.equal(type([nonCosmeticLabel, registered]), '非妆字号');
   assert.equal(type([nonCosmeticLabel, filing, registered]), '非妆字号');
+  // 牙膏备案编号（含/不含“网”字、进口备案）同样可确认为非特殊化妆品，并归一化多值中的制表符空白
+  assert.equal(type([['批准文号/备案编号', '浙国牙膏备字2023000262']]), '非特殊化妆品');
+  assert.equal(type([nonCosmeticLabel, ['批准文号/备案编号', '浙国牙膏网备字2025000024']]), '非特殊化妆品');
+  assert.equal(type([['批准文号/备案编号', '国牙膏网备进字(沪)2024000001']]), '非特殊化妆品');
+  const multi = normalizeProduct({
+    params: [['批准文号/备案编号', '浙国牙膏网备字2023000289\t 浙国牙膏网备字2023000190\t 浙国牙膏网备字2023000260']],
+  });
+  assert.equal(
+    multi.params.find((p) => p.name === '批准文号/备案编号').value,
+    '浙国牙膏网备字2023000289 浙国牙膏网备字2023000190 浙国牙膏网备字2023000260',
+  );
 });
 
 test('取 wareInfoReadMap.upc_code 作为商品条形码', () => {

@@ -204,13 +204,17 @@
     return input.value === String(value);
   }
 
-  /** 可输入可选择（包装形式）：只选页面给的选项，匹配不上不乱填 */
+  /** 可输入可选择（包装形式、刷毛分类）：只选页面给的选项，多值时优先按首个词精确匹配，匹配不上不乱填 */
   async function fillTemplate(root, value) {
     const input = root.querySelector('.sale-structured-template input');
     if (!input || !value) return false;
+    const tokens = String(value).split(/[\s,，、/;；|]+/).filter(Boolean);
+    const matchBtn = (els) => exactText(els, value)
+      || (tokens.length > 1 && tokens.map((t) => exactText(els, t)).find(Boolean))
+      || pickText(els, value);
     click(input);
-    const pop = await waitFor(() => qsa('.jd-popper').find((p) => visible(p) && pickText(qsa('button, span, div', p).filter((e) => !e.children.length), value)), { timeout: 2000 });
-    const hit = pop && pickText(qsa('button, span, div', pop).filter((e) => !e.children.length && textOf(e)), value);
+    const pop = await waitFor(() => qsa('.jd-popper').find((p) => visible(p) && matchBtn(qsa('button, span, div', p).filter((e) => !e.children.length))), { timeout: 2000 });
+    const hit = pop && matchBtn(qsa('button, span, div', pop).filter((e) => !e.children.length && textOf(e)));
     if (hit) click(hit.closest('button') || hit);
     else document.body.click();
     await sleep(200);
@@ -333,6 +337,12 @@
     return !!applied;
   }
 
+  function exactSpecValue(label, specValues) {
+    const want = norm(label);
+    const key = Object.keys(specValues || {}).find((k) => norm(k) === want);
+    return key ? specValues[key] : null;
+  }
+
   async function fillPlain(root, value, ctx) {
     const input = editable(root);
     if (!input) return false;
@@ -340,7 +350,8 @@
     const unit = append ? textOf(append) : '';
     const raw = value != null ? value : unit ? specUnitValue(ctx.units, unit) : null;
     if (raw == null) return false;
-    const text = unit ? firstNumber(raw) : String(raw);
+    let text = unit ? firstNumber(raw) : String(raw);
+    if (!unit && input.maxLength > 0) text = text.slice(0, input.maxLength);
     if (!text) return false;
     commitInput(input, text);
     await sleep(100);
@@ -376,7 +387,8 @@
     if (root.querySelector('.jd-select-v2')) return fillSelectV2(root, selection, { exact });
     if (root.querySelector('.jd-select')) return fillClassic(root, selection, { exact });
     if (qsa('input', root).some((i) => i.readOnly)) return fillNumberPopover(root, value);
-    return fillPlain(root, number ?? value, ctx);
+    const plainValue = exactSpecValue(label, ctx.specValues) ?? number ?? value;
+    return fillPlain(root, plainValue, ctx);
   }
 
   const REMARK_RE = /备注/;
@@ -468,11 +480,11 @@
    * @param {'SaleDrawer'|'ShopSkuAttributeCommon'} column
    * @param {{rowIndex?: number, values?: Record<string, string>, units?: Record<string, string>, desc?: string}} plan
    */
-  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', quantityFields, useRecognizedPack }) {
+  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', specValues = null, quantityFields, useRecognizedPack }) {
     const tr = vcSkuRows()[rowIndex];
     const trigger = tr && cellOf(tr, column);
     const tile = !trigger && tr && column === 'SaleDrawer' ? tr.querySelector('.sale-dimension-container .sale-tile') : null;
-    if (tile) return fillInlineSpec(tile, { values, units, desc });
+    if (tile) return fillInlineSpec(tile, { values, units, desc, specValues });
     if (!trigger) return { opened: false, confirmed: false, filled: [], missing: [], errors: ['找不到单元格'] };
     const before = new Set(qsa('.jd-drawer').filter(visible));
     trigger.scrollIntoView({ block: 'center', inline: 'center' });
@@ -489,7 +501,7 @@
     await sleep(500);
     resetHorizontalScroll(drawer);
     const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(tr, values, quantityFields, useRecognizedPack) : {};
-    const { filled, missing } = await fillFields(drawer, { values, units, desc, quantityFields, fallbackNumbers });
+    const { filled, missing } = await fillFields(drawer, { values, units, desc, specValues, quantityFields, fallbackNumbers });
     if (column === 'ShopSkuAttributeCommon' && missing.length) return { opened: true, confirmed: false, filled, missing, errors: [] };
     const result = await confirm(drawer);
     const recognizedPack = filled.includes('包装规格') ? fallbackNumbers['包装规格'] : undefined;

@@ -39,7 +39,7 @@ function normalizeParams(pairs) {
   const out = [];
   for (const pair of pairs ?? []) {
     const name = str(pair?.[0]).replace(/[：:]$/, '');
-    const value = str(pair?.[1]);
+    const value = str(pair?.[1]).replace(/\s+/g, ' ');
     const key = normalizeName(name);
     if (!key || !value || NOISE_PARAMS.has(key) || seen.has(key)) continue;
     if (SHELF_LIFE_LABELS.has(key) && /^0+(?:\.0+)?\s*(?:天|日|个月|月|年)?$/.test(toHalfWidth(value))) continue;
@@ -59,8 +59,8 @@ const COSMETIC_TYPE = '是否特殊化妆品';
 const COSMETIC_NUMBER_LABELS = new Set([
   '批准文号/备案编号', '批准文号', '备案编号', '化妆品备案编号', '化妆品注册证编号', '化妆品注册证号',
 ].map(normalizeName));
-// 国家药监局的化妆品编号规则。生产许可证号和新原料编号不表示成品类别。
-const ORDINARY_COSMETIC_NUMBER = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]G妆网备字\d{10}|国妆网备[进制]字(?:\([^()]+\))?\d{10})(?!\d)/i;
+// 国家药监局的化妆品与牙膏备案/注册编号规则。生产许可证号和新原料编号不表示成品类别。
+const ORDINARY_COSMETIC_NUMBER = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新](?:G妆网备字|国牙膏网?备字)\d{10}|国(?:妆|牙膏)网?备[进制]字(?:\([^()]+\))?\d{10})(?!\d)/i;
 const SPECIAL_COSMETIC_NUMBER = /国妆特(?:进|制)?字[GHJ]?\d{8,10}(?!\d)/i;
 
 export function withCollectedParams(product) {

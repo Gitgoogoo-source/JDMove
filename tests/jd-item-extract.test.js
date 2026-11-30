@@ -209,3 +209,25 @@ test('colorSizeVO 按钮的 skuList 为空数组时回退到 btn.skuId，避免�
   const raw = await NS.extractItem({ scrollDetail: false, detailWaitMs: 0 });
   assert.deepEqual(JSON.parse(JSON.stringify(raw.pageConfig.colorSize)), [{ skuId: '100339309748', 规格: '3层 40抽*40包' }]);
 });
+
+test('DOM 兜底读取参数优先取 [title] 完整值，且价格跳过“为你推荐”卡片', async () => {
+  const card = {
+    querySelector: (sel) => ({
+      '.desc .text, .label': { textContent: '功效', getAttribute: () => '功效' },
+      '.title, .value': { textContent: '清新口气 亮白 ...', getAttribute: () => '清新口气 亮白 去牙渍' },
+    })[sel] || null,
+  };
+  const recPrice = { textContent: '¥9.90', className: 'price', closest: (sel) => sel.includes('recommend') };
+  const mainPrice = { textContent: '¥17.90', className: 'price', closest: () => null };
+  const dom = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => {
+      if (sel === '.highlight-attrs .item, .attrs .item') return [card];
+      if (sel === '[class*="price"]') return [recPrice, mainPrice];
+      return [];
+    },
+  };
+  const raw = await loadPage({ url: 'https://item.jd.com/100433048582.html', dom }).extractItem({ scrollDetail: false, detailWaitMs: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(raw.params)), [['功效', '清新口气 亮白 去牙渍']]);
+  assert.equal(raw.priceText, '¥17.90');
+});

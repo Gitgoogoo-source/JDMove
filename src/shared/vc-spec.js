@@ -10,10 +10,11 @@ const SINGLE_PACK_RE = /(?:^|[\s*×xX/，,（(【[])单([包提袋盒卷桶])(?!
 const DESC_RE = /[【[]([^】\]]+)[】\]]/;
 const NUMBER_RE = /\d+(?:\.\d+)?/g;
 // 标题/包装清单兜底提取时，只认纸品与包装的明确计数单位，避免误收年份、折扣等杂项数字
-const FALLBACK_UNITS = new Set(['层', '抽', '片', '张', '节', '条', '包', '提', '卷', '盒', '袋']);
+const FALLBACK_UNITS = new Set(['层', '抽', '片', '张', '节', '条', '包', '提', '卷', '盒', '袋', '支']);
 const SHEET_UNITS = new Set(['抽', '片', '张', '节', '条']);
 const PACK_UNITS = new Set(['包', '提', '卷', '盒', '袋']);
 const PROMO_RE = /【[^】]*】/g;
+const GIFT_RE = /[赠送]/;
 
 /**
  * @param {unknown} text
@@ -60,6 +61,7 @@ export function mergeFallbackUnits(baseUnits, texts) {
     const hadPack = hasAny(PACK_UNITS);
     for (const { value, unit } of parseSpecText(cleaned).quantities) {
       if (!FALLBACK_UNITS.has(unit) || unit in out) continue;
+      if (unit === '支' && GIFT_RE.test(cleaned)) continue;
       if (hadSheet && SHEET_UNITS.has(unit)) continue;
       if (hadPack && PACK_UNITS.has(unit)) continue;
       out[unit] = String(value);

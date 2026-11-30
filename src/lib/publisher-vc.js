@@ -170,7 +170,7 @@ async function fillDescription(tabId, plan, settings, log, { timer, images }) {
 async function fillSku(tabId, plan, settings, log, timer) {
   const ctx = { values: plan.skuAttrValues, units: plan.skuAttrUnits, desc: plan.sku.spec.desc };
   if (plan.sku.spec.text) {
-    const spec = await callVcBackend(tabId, 'vcFillSpec', ctx);
+    const spec = await callVcBackend(tabId, 'vcFillSpec', { ...ctx, specValues: plan.sku.specValues });
     timer.lap('规格');
     if (spec?.confirmed) log(`规格：已填写 ${spec.filled.join('、')}`);
     else log(`规格没有填好（${drawerNote(spec) || '抽屉没有关上'}），已跳过：单规格商品可以不填，商品名称里已带上规格`);

@@ -229,11 +229,17 @@ export function vcPreflight({ product, edits = {}, settings, template = null, lo
   return { blockers };
 }
 
+/** 单规格商品的销售规格键值（如 香型规格: 【99%高纯小苏打】美白清新120g），用于非结构化规格框精确填写 */
+function specValuesOf(product) {
+  const own = product?.variants?.[0]?.values;
+  if (own && Object.keys(own).length) return { ...own };
+  return Object.fromEntries((product?.vc?.saleAttrs ?? []).filter((a) => a?.name && a?.value).map((a) => [a.name, a.value]));
+}
+
 /** 单规格商品的规格文本（采集时只保留了链接对应的规格）；规格按钮没采到时用主数据里的销售属性 */
 function specTextOf(product) {
-  const values = Object.values(product?.variants?.[0]?.values ?? {});
-  if (values.length) return values.join(' ');
-  return (product?.vc?.saleAttrs ?? []).map((a) => a.value).join(' ');
+  const values = Object.values(specValuesOf(product));
+  return values.join(' ');
 }
 
 const squash = (s) => String(s).replace(/\s+/g, '');
@@ -392,7 +398,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
       aiRecUrl: mainImageUrls[0] ?? null,
       ...(localImages && { local: true, keepTransparency: Boolean(localImages.transparentUrl) }),
     },
-    sku: { name: skuName(title, spec), spec, upc },
+    sku: { name: skuName(title, spec), spec, specValues: specValuesOf(product), upc },
     skuAttrValues,
     skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues, skuAttrUnits),
     // 清单已确定单件，包装单位未知时，用京麦当前行的标准产品匹配结果来补充。

@@ -334,3 +334,37 @@ test('纸品/湿巾 SKU 抽屉：单段单位弹层（单包片数/单包抽数/
   assert.equal(packInput.querySelector('input').value, '8');
   assert.equal(hankyInput.querySelector('input').value, '7');
 });
+
+test('vcFillSpec：牙膏非结构化“香型规格”精确写入所选规格（不误填香型），牙刷多值“刷毛分类”优先匹配首个词', async () => {
+  const scentSpec = input('香型规格');
+  const toothpastePage = skuDrawer([skuField('香型规格', scentSpec)]);
+  const tpRes = await load(toothpastePage).vcFillSpec({
+    values: { 香型: '茶香型', 包装规格: '1支' },
+    specValues: { 香型规格: '【99%高纯小苏打】美白清新120g' },
+    units: { g: '120', 支: '1' },
+    desc: '99%高纯小苏打',
+  });
+  assert.equal(tpRes.confirmed, true);
+  assert.equal(scentSpec.value, '【99%高纯小苏打】美白清新120g');
+
+  // 牙刷：刷毛分类为“硬毛 软毛”，下拉按钮顺序中“软毛”在前时仍优先匹配第一个词“硬毛”
+  const bristleInput = input('刷毛分类');
+  const pop = el('div.jd-popper', { shown: false }, [
+    ...['纳米', '超软毛', '软毛', '中毛', '硬毛', '炭丝'].map((label) =>
+      el('button', { ownText: label, onClick: () => { bristleInput.value = label; pop.shown = false; } }),
+    ),
+  ]);
+  bristleInput.onClick = () => { pop.shown = true; };
+  const bristleControl = el('div.sale-structured-template', {}, [bristleInput]);
+  const packQty = el('div.sale-number-units', {}, [input('包装数量'), unitSelect(['支'])]);
+  const brushPage = skuDrawer([skuField('刷毛分类', bristleControl), skuField('包装数量', packQty)], [pop]);
+  const brushRes = await load(brushPage).vcFillSpec({
+    values: { 刷毛分类: '硬毛 软毛', 总支数: '4支' },
+    specValues: { 规格: '【男士去渍】 4支 偏硬' },
+    units: { 支: '4' },
+    desc: '男士去渍',
+  });
+  assert.equal(brushRes.confirmed, true);
+  assert.equal(bristleInput.value, '硬毛');
+  assert.deepEqual(packQty.querySelectorAll('input').map((i) => i.value), ['4', '支']);
+});

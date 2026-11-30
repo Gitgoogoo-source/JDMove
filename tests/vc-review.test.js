@@ -440,3 +440,97 @@ test('纸品/湿巾：单段 MultiInputUnit、近义单位（张→片、片→�
   });
   assert.equal(byTitle(tissue30.skuAttrs, '单包抽数', 'select').value, '100抽及以下', '30抽不应因包含子串错选 101抽-130抽');
 });
+
+test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总重、赠牙刷套装与牙刷均完整通过发布前检查', () => {
+  const byTitle = (list, title, kind) => list.find((a) => a.title === title && (!kind || a.kind === kind));
+  const toothpasteTpl = read('16806.json');
+  const brushTpl = read('16809.json');
+
+  const tpBase = {
+    brand: { id: 100000, name: '纳美（Namei）' },
+    crumbs: ['个人护理', '口腔护理', '牙膏', '纳美（Namei）'],
+    leafCategory: '牙膏',
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6914973039001',
+    vc: { cateIds: ['16750', '16755', '16806'], brandId: 100000, model: 'NM-1', lengthMm: 180, widthMm: 60, heightMm: 40, weightKg: 0.3 },
+  };
+  for (const [label, extra, wantNet, wantRange, wantQty] of [
+    [
+      '100433048582 单支',
+      {
+        skuId: '100433048582', title: '纳美小苏打牙膏正品120g*1支', packList: '牙膏120g*1',
+        params: [
+          { name: '功效', value: '清新口气 亮白 去牙渍' }, { name: '是否含氟', value: '含氟' },
+          { name: '香型', value: '茶香型' }, { name: '保质期', value: '1095天' },
+          { name: '是否特殊化妆品', value: '非特殊化妆品' }, { name: '批准文号/备案编号', value: '浙国牙膏备字2023000262' },
+          { name: '总净含量', value: '120g' }, { name: '包装数量', value: '1支' },
+        ],
+        variants: [{ skuId: '100433048582', values: { 香型规格: '【99%高纯小苏打】美白清新120g' } }],
+      },
+      '120g', '91-140g', '1支',
+    ],
+    [
+      '100198929194 家庭6支880g',
+      {
+        skuId: '100198929194', title: '纳美小苏打牙膏家庭6支装880g', packList: '牙膏*6',
+        params: [
+          { name: '功效', value: '亮白 牙龈护理 去牙渍' }, { name: '是否含氟', value: '含氟' },
+          { name: '香型', value: '果香型' }, { name: '保质期', value: '3年' },
+          { name: '是否特殊化妆品', value: '非特殊化妆品' },
+          { name: '批准文号/备案编号', value: '浙国牙膏网备字2023000289 浙国牙膏网备字2023000190' },
+          { name: '总净含量', value: '880g' }, { name: '包装数量', value: '6支' },
+        ],
+        variants: [{ skuId: '100198929194', values: { 香型规格: '【囤货全家福】小苏打6支共880g' } }],
+      },
+      '880g', '201g及以上', '6支',
+    ],
+    [
+      '100004918208 海盐套装480g赠牙刷',
+      {
+        skuId: '100004918208', title: '纳美小苏打牙膏赠牙刷海盐套装480g', packList: '牙膏160gx3、牙刷x3',
+        params: [
+          { name: '功效', value: '清新口气 牙龈护理' }, { name: '是否含氟', value: '含氟' },
+          { name: '香型', value: '留兰薄荷味' }, { name: '保质期', value: '3年' },
+          { name: '是否特殊化妆品', value: '非特殊化妆品' }, { name: '批准文号/备案编号', value: '浙国牙膏网备字2023000289' },
+          { name: '总净含量', value: '480g' }, { name: '包装数量', value: '3支' },
+        ],
+        variants: [{ skuId: '100004918208', values: { 香型规格: '【爆款套装】海盐160g*3支赠牙刷' } }],
+      },
+      '480g', '201g及以上', '3支',
+    ],
+  ]) {
+    const rev = buildReview({ product: { ...tpBase, ...extra }, edits: PRICES, settings, template: toothpasteTpl });
+    assert.equal(rev.ready, true, `${label}: ${JSON.stringify(rev.issues)}`);
+    assert.equal(byTitle(rev.skuAttrs, '总净含量', 'numbers').value, wantNet, label);
+    assert.equal(byTitle(rev.skuAttrs, '总净含量', 'select').value, wantRange, label);
+    assert.equal(byTitle(rev.skuAttrs, '包装数量').value, wantQty, label);
+  }
+
+  const brushRev = buildReview({
+    product: {
+      ...tpBase,
+      skuId: '100437340716',
+      title: '纳美去渍牙刷高端中软毛偏硬成人宽头牙刷',
+      crumbs: ['个人护理', '口腔护理', '牙刷', '纳美（Namei）'],
+      leafCategory: '牙刷',
+      packList: '牙刷*4支',
+      params: [
+        { name: '刷毛分类', value: '硬毛 软毛' },
+        { name: '刷头分类', value: '宽刷头' },
+        { name: '总支数', value: '4支' },
+        { name: '类别', value: '常规牙刷' },
+      ],
+      variants: [{ skuId: '100437340716', values: { 规格: '【男士去渍】 4支 偏硬' } }],
+      vc: { cateIds: ['16750', '16755', '16809'], brandId: 100000, model: 'D1941*4', lengthMm: 220, widthMm: 80, heightMm: 30, weightKg: 0.1 },
+    },
+    edits: PRICES,
+    settings,
+    template: brushTpl,
+  });
+  assert.equal(brushRev.ready, true);
+  assert.equal(byTitle(brushRev.props, '类别').value, '常规牙刷');
+  assert.equal(byTitle(brushRev.skuAttrs, '刷头分类').value, '宽刷头');
+  assert.equal(byTitle(brushRev.skuAttrs, '刷毛分类').value, '硬毛、软毛');
+  assert.equal(byTitle(brushRev.skuAttrs, '总支数').value, '4支');
+});

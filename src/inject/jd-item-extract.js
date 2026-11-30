@@ -156,13 +156,20 @@
     return text(el).replace(/^品牌[：:]\s*/, '');
   }
 
+  const attrText = (el) => {
+    if (!el) return '';
+    const titleEl = el.getAttribute && el.getAttribute('title') ? el : el.querySelector && el.querySelector('.text[title], [title]');
+    const full = titleEl && titleEl.getAttribute && titleEl.getAttribute('title');
+    return String(full || text(el)).replace(/\s+/g, ' ').trim();
+  };
+
   // 参数：li "名称：值"、dl dt/dd、table th/td 多种结构
   function params() {
     const pairs = [];
-    // 新版规格参数：高亮卡片是“值、名称”，普通行是“名称、值”。
+    // 新版规格参数：高亮卡片是“值、名称”，普通行是“名称、值”；长文本优先取 [title] 里的完整值。
     for (const row of qsa('.highlight-attrs .item, .attrs .item')) {
-      const name = text(row.querySelector('.desc .text, .label'));
-      if (name && name !== '包装清单') pairs.push([name, text(row.querySelector('.title, .value'))]);
+      const name = attrText(row.querySelector('.desc .text, .label'));
+      if (name && name !== '包装清单') pairs.push([name, attrText(row.querySelector('.title, .value'))]);
     }
     const roots = qsa(
       '#detail, .p-parameter, .parameter2, .Ptable, #parameter2, [class*="param"], [class*="Param"], [class*="spec-list"], [class*="specification"]',
@@ -202,6 +209,8 @@
     return urls;
   }
 
+  const NON_MAIN_PRICE_SEL = '[class*="recommend"], [class*="Recommend"], [class*="guess"], [class*="similar"], [class*="hot-sale"], [class*="rank"]';
+
   function priceText() {
     const sels = [
       '.p-price .price',
@@ -214,6 +223,7 @@
     ];
     for (const s of sels) {
       for (const el of qsa(s)) {
+        if (el.closest && el.closest(NON_MAIN_PRICE_SEL)) continue;
         const t = text(el);
         if (/\d/.test(t) && t.length < 30 && !/plus|PLUS|会员|原价|划线/.test(t + (el.className || ''))) return t;
       }

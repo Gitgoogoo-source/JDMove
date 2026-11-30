@@ -70,4 +70,17 @@ test('parseSpecText & mergeFallbackUnits: 识别单包/单提、跳过加号增�
     mergeFallbackUnits({}, ['抽纸 3层 90抽*24包 +饼干棒41g*3盒']),
     {},
   );
+  // 牙膏/牙刷的“支”可从无赠品标题/清单兜底，含“赠/送”的文本不提取“支”避免误取赠品数量
+  assert.deepEqual(
+    mergeFallbackUnits({ g: '120' }, ['纳美小苏打牙膏正品120g*1支', '牙膏120g*1']),
+    { g: '120', 支: '1' },
+  );
+  assert.deepEqual(
+    mergeFallbackUnits({}, ['纳美宽头软毛牙刷 牙龈敏感4支', '牙刷4支']),
+    { 支: '4' },
+  );
+  assert.deepEqual(
+    mergeFallbackUnits({ g: '120' }, ['纳美小苏打牙膏120g赠牙刷1支']),
+    { g: '120' },
+  );
 });

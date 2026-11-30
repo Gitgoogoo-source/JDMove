@@ -15,8 +15,26 @@ const MORE_COUNTS = new RegExp(`[*×]|x\\s*\\d|\\d\\s*[${PACK_UNITS}]`, 'i');
 const concreteUnit = (unit) => unit && unit !== '件';
 const SOAP_NAME = /洗衣皂|肥皂|马赛皂|植物皂/;
 const BLOCKS = /(?<![\d.])([1-9]\d*)\s*块(?:装)?$/;
-const MULTI_PACK = /组合|套装|混合装|多件装|[双两三四五六七八九十][瓶桶罐袋盒包箱]/;
+const MULTI_PACK = /组合|套装|混合装|多件装|[双两三四五六七八九十][瓶桶罐袋盒包箱支]/;
 const PACK_FORM_NAMES = ['包装形式', '包装类型', '包装方式', '包装'];
+const EXPLICIT_TOTAL_PREFIX = new RegExp(`([1-9]\\d*)\\s*([${PACK_UNITS}])装?\\s*(?:共|合计|总计|总重)\\s*$`);
+const TOOTHPASTE_BUNDLE_PREFIX = /([2-9]|[1-9]\d+)\s*(支)装?\s*$/;
+const TOOTHPASTE_TRAILING_COUNT = /(?<![\d.])([1-9]\d*)\s*(支)装?$/;
+const TOOTHPASTE_ACCESSORY_WORD = /牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器/;
+const TOOTHPASTE_TRAILING_ACCESSORY = /(?:\s*[+＋]\s*|\s*(?:另|再)?[赠送]\s*)(?:(?:\d+\s*[支把个盒套]?)?[\u4e00-\u9fffA-Za-z]*?(?:牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器)(?:\s*[*×x]?\s*\d+\s*[支把个盒套]?)?)\s*$/i;
+const hasMeasure = (text) => [...String(text ?? '').matchAll(MEASURE)].length > 0;
+
+function stripToothpasteAccessory(value) {
+  let out = toHalfWidth(value).trim();
+  for (;;) {
+    const m = out.match(TOOTHPASTE_TRAILING_ACCESSORY);
+    if (!m || /牙膏/.test(m[0]) || hasMeasure(m[0])) break;
+    const head = out.slice(0, m.index).trim();
+    if (!head) break;
+    out = head;
+  }
+  return out;
+}
 
 function measure(match) {
   const unit = match[2].toLowerCase();
@@ -25,23 +43,49 @@ function measure(match) {
 }
 
 /** undefined 表示没有计量信息，null 表示存在歧义。含量和件数可以各自独立出现。 */
-function readSize(value, corroboratingList) {
-  const text = toHalfWidth(value).trim();
+function readSize(value, corroboratingList, { toothpaste = false } = {}) {
+  const text = toothpaste ? stripToothpasteAccessory(value) : toHalfWidth(value).trim();
   const matches = [...text.matchAll(MEASURE)];
   const last = matches.at(-1);
-  // 系列名称本身有时带加号。只有清单独立给出了含量时，才允许所选规格在首个含量之前这样命名。
-  let checked = corroboratingList?.n && last
-    ? text.slice(0, matches[0].index).replaceAll('+', '') + text.slice(matches[0].index)
-    : text;
+  if (matches.length === 1 && last) {
+    const prefix = text.slice(0, last.index);
+    const suffix = text.slice(last.index + last[0].length);
+    const explicit = prefix.match(EXPLICIT_TOTAL_PREFIX);
+    const bundle = !explicit && toothpaste ? prefix.match(TOOTHPASTE_BUNDLE_PREFIX) : null;
+    const hit = explicit || bundle;
+    if (hit) {
+      const before = prefix.slice(0, hit.index);
+      const size = measure(last);
+      const count = Number(hit[1]);
+      const bundleOk = explicit || (size.unit === 'g' && size.n > 250 && size.n / count >= 30 && size.n / count <= 260);
+      if (
+        size.n && Number.isFinite(size.n) && bundleOk
+        && !/[\d赠送]/.test(before) && !UNSAFE.test(before.replaceAll('+', '')) && !UNSAFE.test(suffix)
+        && !MORE_COUNTS.test(before) && !MORE_COUNTS.test(suffix) && !/^\s*[.\d/*×x]/i.test(suffix)
+      ) {
+        return { ...size, count, container: hit[2] || '', isTotal: true };
+      }
+    }
+  }
+  // 系列/香型名称本身有时带加号（优+麦香、色修+去烟渍）。无数字且无赠字的前缀在含量×件数明确或清单印证时允许。
+  const head = last ? text.slice(0, matches[0].index) : '';
+  const tail = last ? text.slice(last.index + last[0].length) : '';
+  const allowHeadPlus = Boolean(
+    last && head.includes('+') && (
+      corroboratingList?.n
+      || (matches.length === 1 && !/[\d赠送]/.test(head) && (corroboratingList?.count || COPIES.test(tail)))
+    ),
+  );
+  let checked = allowHeadPlus ? head.replaceAll('+', '') + text.slice(matches[0].index) : text;
   if (corroboratingList?.count && text.includes('+')) {
     // 清单已列明数量。“【280g×2】石榴+椰香”里加号后的名称不是另一项计量。
-    if (matches.length === 1 && /[】\]]/.test(text.slice(last.index + last[0].length))) checked = checked.replaceAll('+', '');
+    if (matches.length === 1 && /[】\]]/.test(tail)) checked = checked.replaceAll('+', '');
     if (corroboratingList.multiLine && !last && !UNSAFE.test(text.replaceAll('+', '')) && ![...text.matchAll(COUNTED_CONTAINER)].length) return undefined;
   }
   if (UNSAFE.test(checked)) return null;
   if (!last) {
     const bare = text.match(PACK_COUNT);
-    const count = bare?.[2] ? bare : text.match(LIST_COUNT);
+    const count = bare?.[2] ? bare : text.match(LIST_COUNT) || (toothpaste ? text.match(TOOTHPASTE_TRAILING_COUNT) : null);
     if (count && MORE_COUNTS.test(text.slice(0, count.index))) return null;
     return count ? { count: Number(count[1]), container: count[2] || '' } : undefined;
   }
@@ -62,16 +106,37 @@ function readSize(value, corroboratingList) {
 const sameSize = (a, b) => a.n === b.n && a.unit === b.unit;
 
 // 同规格组合可以逐行列出，也可以用加号连接。加号分隔的每项没有乘数时各为一件。
-function readPackList(value) {
+function readPackList(value, { toothpaste = false } = {}) {
   const text = toHalfWidth(value);
+  if (toothpaste) {
+    const rawParts = text.trim().split(/[+、,;\r\n]+/).map((p) => p.trim()).filter(Boolean);
+    if (rawParts.length > 1) {
+      const isAccessory = (p) => TOOTHPASTE_ACCESSORY_WORD.test(p) && !/牙膏/.test(p) && !hasMeasure(p);
+      const mainParts = rawParts.filter((p) => !isAccessory(p));
+      if (!mainParts.length) return null;
+      if (mainParts.length === 1) return readSize(mainParts[0], null, { toothpaste: true });
+      const sizes = mainParts.map((p) => readSize(p, null, { toothpaste: true }));
+      const first = sizes[0];
+      if (sizes.some((s) => !s?.n || s.unit !== first.unit)) return null;
+      const units = new Set(sizes.map((s) => s.container).filter(concreteUnit));
+      if (units.size > 1) return null;
+      const count = sizes.reduce((sum, s) => sum + (s.count ?? 1), 0);
+      const container = [...units][0] || '';
+      if (sizes.every((s) => !s.isTotal && sameSize(s, first))) {
+        return { ...first, count, container, multiLine: true };
+      }
+      const total = Number(sizes.reduce((sum, s) => sum + (s.isTotal ? s.n : s.n * (s.count ?? 1)), 0).toFixed(6));
+      return { n: total, unit: first.unit, count, container, isTotal: true, multiLine: true };
+    }
+  }
   const joined = text.includes('+');
   const lines = text.trim().split(joined ? /\s*\+\s*/ : /[\r\n]+/).map((line) => line.trim());
   if (joined && lines.some((line) => !/[\u4e00-\u9fff]/.test(line))) return null;
-  if (lines.length <= 1) return readSize(lines[0]);
-  const sizes = lines.map((line) => readSize(line));
+  if (lines.length <= 1) return readSize(lines[0], null, { toothpaste });
+  const sizes = lines.map((line) => readSize(line, null, { toothpaste }));
   const first = sizes[0];
   const units = new Set(sizes.map((size) => size?.container).filter(concreteUnit));
-  if (units.size > 1 || sizes.some((size) => !size?.n || (!joined && !size.count) || !sameSize(size, first))) return null;
+  if (units.size > 1 || sizes.some((size) => !size?.n || size.isTotal || (!joined && !size.count) || !sameSize(size, first))) return null;
   return { ...first, count: sizes.reduce((total, size) => total + (size.count ?? 1), 0), container: [...units][0] || '', multiLine: true };
 }
 
@@ -123,10 +188,11 @@ export function withPackListParams(product) {
   const needsPerItem = ['磨砂膏', '洗洁精'].includes(product.leafCategory) || ['34485', '15930'].includes(leafId);
   const soap = product.leafCategory === '普通洗衣皂' || leafId === '15926';
   const detergent = product.leafCategory === '普通洗衣液' || leafId === '15924';
+  const toothpaste = product.leafCategory === '牙膏' || leafId === '16806';
 
   const current = currentAttributes(product);
   const extra = [];
-  for (const name of ['总净含量', '包装规格', '单件净含量']) {
+  for (const name of ['总净含量', '包装规格', '单件净含量', ...(toothpaste ? ['包装数量'] : [])]) {
     const values = new Set(current.filter((p) => p?.name === name && p.value).map((p) => p.value));
     if (!param(name) && values.size === 1) extra.push({ name, value: [...values][0] });
   }
@@ -134,6 +200,7 @@ export function withPackListParams(product) {
   const net = attribute('总净含量');
   const pack = attribute('包装规格');
   const single = attribute('单件净含量');
+  const packQty = attribute('包装数量');
   const stated = pack && toHalfWidth(pack).trim().match(PACK_COUNT);
   const packList = product.packList || param('包装清单');
   const specTexts = [...params, ...current].filter((p) => /规格$/.test(p?.name) && p.name !== '包装规格'
@@ -145,52 +212,65 @@ export function withPackListParams(product) {
   const result = () => extra.length
     ? { ...product, params: [...params.filter((p) => !extra.some(({ name }) => p?.name === name)), ...extra] }
     : product;
-  if (net && pack && (!stated || concreteUnit(stated[2])) && (!needsPerItem || single)) return result();
+  if (net && pack && (!stated || concreteUnit(stated[2])) && (!needsPerItem || single) && (!toothpaste || packQty)) return result();
 
   const fromTitle = soap && !packList ? readSize(product.title) : null;
   const list = fromTitle?.n && fromTitle.count && specTexts.some((value) => soapSize(value)?.count === fromTitle.count)
-    ? fromTitle : readPackList(packList);
+    ? fromTitle : readPackList(packList, { toothpaste });
   if (list === null && !net && (soap || detergent)) {
     const value = mixedNetContent(packList, specTexts, { soap, detergent });
     if (value) extra.push({ name: '总净含量', value });
   }
   const specs = [...new Set(specTexts)].map((value) => {
-    const size = readSize(value, list);
-    return size === null && list?.multiLine && toHalfWidth(value).includes('+') ? readPackList(value) : size;
+    const size = readSize(value, list, { toothpaste });
+    return size === null && list?.multiLine && toHalfWidth(value).includes('+') ? readPackList(value, { toothpaste }) : size;
   });
   const perItem = readSize(single || param('单包净含量') || param('单瓶净含量') || param('单罐净含量') || param('单支净含量'));
   const candidates = [list, ...specs, perItem];
   if (candidates.includes(null)) return result();
   const evidence = candidates.filter(Boolean);
   const sizes = evidence.filter((s) => s.n != null);
-  const size = sizes.find((s) => s.count != null) ?? (perItem?.n ? perItem : sizes[0]);
+  const totalSizes = sizes.filter((s) => s.isTotal);
+  const perItemSizes = sizes.filter((s) => !s.isTotal);
+  const size = perItemSizes.find((s) => s.count != null) ?? (perItem?.n ? perItem : perItemSizes[0]);
   const counts = new Set(evidence.map((s) => s.count).filter((n) => n != null));
   if (pack && !stated) return result();
   const copies = [...counts][0];
   if (counts.size > 1 || (copies != null && stated && copies !== Number(stated[1]))) return result();
 
   // 仅出现容量且无乘数时，清单与所选规格要相互印证，或包装规格明确写着单件。
-  // 有多件但未注明是每件还是合计时，不能乘，也不能当总量。
+  // 有多件但未注明是每件还是合计时，不能乘，也不能当总量；显式标注“共/合计”的直接作为总量。
   const count = copies ?? (stated ? Number(stated[1]) : null);
-  const measuredPerItem = perItem?.n || sizes.some((s) => s.count != null);
-  const total = size && { n: Number((size.n * (count ?? 1)).toFixed(6)), unit: size.unit };
-  if (sizes.some((s) => !sameSize(s, size) && (s === perItem || s.count != null || !sameSize(s, total)))) return result();
-  const corroborated = count == null && list?.n && specs.some((s) => s?.n);
-  if (!net && size && (count === 1 || (count && measuredPerItem) || corroborated)) {
+  const measuredPerItem = perItem?.n || perItemSizes.some((s) => s.count != null);
+  const total = size
+    ? { n: Number((size.n * (count ?? 1)).toFixed(6)), unit: size.unit }
+    : totalSizes.length
+      ? { n: totalSizes[0].n, unit: totalSizes[0].unit }
+      : null;
+  if (size && perItemSizes.some((s) => !sameSize(s, size) && (s === perItem || s.count != null || !sameSize(s, total)))) return result();
+  if (total && totalSizes.some((s) => !sameSize(s, total))) return result();
+  const corroborated = count == null && list?.n && !list.isTotal && specs.some((s) => s?.n && !s.isTotal);
+  if (!net && total && (totalSizes.length > 0 || count === 1 || (count && measuredPerItem) || corroborated)) {
     extra.push({ name: '总净含量', value: total.n + total.unit });
   }
   if (needsPerItem && !single && size && (count === 1 || measuredPerItem)) {
     extra.push({ name: '单件净含量', value: size.n + size.unit });
   }
   const forms = PACK_FORM_NAMES.map((name) => toHalfWidth(param(name)).trim().match(PACK_FORM)?.[1]).filter(concreteUnit);
-  // 清单与所选规格都标一份相同含量，且参数明确了包装形式。
+  // 清单与所选规格都标一份相同含量，且参数明确了包装形式（牙膏无包装形式参数，非多件装时即单支）。
+  const title = toHalfWidth(product.title);
   const singlePack = corroborated && forms.length && ![packList, ...specTexts].some((value) => MULTI_PACK.test(value));
-  const packCount = count ?? (singlePack ? 1 : null);
+  const singleToothpaste = toothpaste && corroborated
+    && ![packList, ...specTexts, title].some((value) => MULTI_PACK.test(toHalfWidth(value)))
+    && ![...title.matchAll(COUNTED_CONTAINER)].some((m) => Number(m[1]) > 1);
+  const packCount = count ?? (singlePack || singleToothpaste ? 1 : null);
+  if (toothpaste && !packQty && packCount) {
+    extra.push({ name: '包装数量', value: `${packCount}支` });
+  }
   if ((!pack || !concreteUnit(stated?.[2])) && packCount) {
     const containers = new Set(evidence.map((s) => s.container).filter(concreteUnit));
     for (const form of forms) containers.add(form);
     // 标题中的容器仅在与清单件数一致时采用。
-    const title = toHalfWidth(product.title);
     const titleCheck = list?.multiLine ? title.replaceAll('+', '') : title;
     if (count && !UNSAFE.test(titleCheck)) {
       const labelled = [...title.matchAll(COUNTED_CONTAINER)];
