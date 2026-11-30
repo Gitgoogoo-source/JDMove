@@ -306,8 +306,8 @@
         setNativeValue(combo, want);
         const found = await waitFor(() => exactText(options() ?? [], want), { timeout: 1500, interval: 100 });
         if (found) return found;
+        setNativeValue(combo, '');
         if (allowPartial && pickText(initial, want)) {
-          setNativeValue(combo, '');
           return waitFor(() => pickText(options() ?? [], want), { timeout: 1000 });
         }
       }
@@ -317,26 +317,30 @@
     try {
       if (!items) return false;
       const multi = items.some((item) => item.querySelector('.jd-checkbox__label'));
-      const choices = !multi || exactText(items, value) ? [value] : [...new Set(String(value).split(/[\s,，、/;；|]+/).filter(Boolean))];
+      const choices = !multi || exactText(items, value) ? [value] : [...new Set(String(value).split(/[\s,，、;；|]+/).filter(Boolean))];
       let applied = false;
-      for (const want of choices) {
-        if (selected(want)) {
-          applied = true;
-          continue;
-        }
-        const hit = await findOption(want, !multi && !exact);
-        if (!hit) continue;
+      const selectOne = async (want, allowPartial) => {
+        if (selected(want)) return true;
+        const hit = await findOption(want, allowPartial);
+        if (!hit) return false;
         const label = textOf(hit);
         const checkbox = hit.querySelector('input.jd-checkbox__original');
         const isSelected = () => selected(label) || checkbox?.checked;
-        if (isSelected()) {
+        if (isSelected()) return true;
+        const count = multi ? v2Count(box) : 0;
+        click(hit.querySelector('.jd-checkbox__label') || hit);
+        return Boolean(await waitFor(() => isSelected() || (multi && v2Count(box) > count), { timeout: 1200 }));
+      };
+      for (const want of choices) {
+        if (await selectOne(want, !multi && !exact)) {
           applied = true;
           continue;
         }
-        const count = multi ? v2Count(box) : 0;
-        click(hit.querySelector('.jd-checkbox__label') || hit);
-        const added = await waitFor(() => isSelected() || (multi && v2Count(box) > count), { timeout: 1200 });
-        if (added) applied = true;
+        if (multi && want.includes('/')) {
+          for (const part of want.split('/').filter(Boolean)) {
+            if (await selectOne(part, false)) applied = true;
+          }
+        }
       }
       return applied;
     } finally {
@@ -443,7 +447,9 @@
   const DRAWER_CONFIRM_TRIES = 3;
 
   function recognizedSinglePack(row, net) {
-    const name = textOf(row.querySelector('.shop-standard-product-attributes .adv-select-shadow-value'));
+    const el = row.querySelector('.shop-standard-product-attributes .adv-select-shadow-value')
+      || row.querySelector('.shop-standard-product-attributes');
+    const name = textOf(el);
     const match = /(?:^|[^\d.])(\d+(?:\.\d+)?\s*(?:ml|l|kg|g))\s*[/／]\s*([瓶桶袋盒箱])(?:\s|$)/i.exec(name);
     if (!match || match[1].replace(/\s/g, '').toLowerCase() !== String(net).toLowerCase()) return '';
     return `1${match[2]}`;
@@ -454,7 +460,8 @@
     const pack = useRecognizedPack && recognizedSinglePack(row, quantityFields?.numbers?.['单件净含量']);
     if (pack) fallback['包装规格'] = pack;
     if (!plannedValue('保质期', values)) {
-      const days = Number(B.getFApi?.()?.getValue('sldays'));
+      const api = B.getFApi?.();
+      const days = Number(api?.getValue('features.sldays') ?? api?.getValue('sldays'));
       if (Number.isSafeInteger(days) && days > 0) fallback['保质期'] = `${days}天`;
     }
     return fallback;

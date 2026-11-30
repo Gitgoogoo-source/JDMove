@@ -534,3 +534,88 @@ test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总�
   assert.equal(byTitle(brushRev.skuAttrs, '刷毛分类').value, '硬毛、软毛');
   assert.equal(byTitle(brushRev.skuAttrs, '总支数').value, '4支');
 });
+
+test('衣物清洁（奥妙 4486432/100013394723/100010303399/100005094434）：含斜杠多选、空格多选、白漂颜色与洗衣凝珠参数完整匹配', () => {
+  const byTitle = (list, title, kind) => list.find((a) => a.title === title && (!kind || a.kind === kind));
+  const base = {
+    brand: { id: 3709, name: '奥妙（OMO）' },
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6902088714296',
+  };
+
+  // 4486432 洗衣粉（15925）：多选含斜杠“护色/增艳 去污/去渍”与空格多选“汗渍 油渍”
+  const powder = {
+    ...base,
+    skuId: '4486432',
+    title: '奥妙 深层洁净 洗衣粉5.6斤 源自天然酵素京东自营',
+    leafCategory: '洗衣粉',
+    packList: '奥妙深层洁净洗衣粉2.8KG 含天然酵素×1',
+    params: [
+      { name: '功效', value: '护色/增艳 去污/去渍' },
+      { name: '保质期', value: '3年' },
+      { name: '去污范围', value: '汗渍 油渍' },
+      { name: '适用衣物', value: '普通衣物' },
+      { name: '香型', value: '清香型' },
+      { name: '适用场景', value: '家用' },
+      { name: '总净含量', value: '2800g' },
+    ],
+    variants: [{ skuId: '4486432', values: { 香型规格: '【深层洁净】2.8kg' } }],
+    vc: { cateIds: ['15901', '15904', '15925'], brandId: 3709, model: '洗衣粉', lengthMm: 427, widthMm: 296, heightMm: 67, weightKg: 2.88 },
+  };
+  const powderRev = buildReview({ product: powder, edits: PRICES, settings, template: read('15925.json') });
+  assert.equal(powderRev.ready, true, JSON.stringify(powderRev.issues));
+  assert.equal(byTitle(powderRev.props, '去污范围').value, '汗渍、油渍');
+  assert.equal(byTitle(powderRev.skuAttrs, '功效').value, '护色/增艳、去污/去渍');
+  assert.equal(byTitle(powderRev.skuAttrs, '总净含量').value, '2800g');
+
+  // 100010303399 白漂液（22280）：适用衣物颜色已下沉到 SKU 并按白漂兜底为白色，单件净含量区间+精确值均填上
+  const bleach = {
+    ...base,
+    skuId: '100010303399',
+    title: '奥妙白漂液改善白衣发黄 漂渍液漂白剂 含氯除菌680G',
+    leafCategory: '爆炸盐/校服净/漂白/彩漂',
+    packList: '奥妙白漂液 680GX1',
+    params: [
+      { name: '适用材质', value: '棉麻' },
+      { name: '香型', value: '无香型' },
+      { name: '功效', value: '亮白/去黄' },
+      { name: '保质期', value: '2年' },
+      { name: '总净含量', value: '680g' },
+      { name: '单件净含量', value: '680g' },
+      { name: '包装规格', value: '1件' },
+    ],
+    variants: [{ skuId: '100010303399', values: { 规格: '【白漂液】' } }],
+    vc: { cateIds: ['15901', '15904', '22280'], brandId: 3709, model: '漂白液', lengthMm: 253, widthMm: 90, heightMm: 54, weightKg: 0.75 },
+  };
+  const bleachRev = buildReview({ product: bleach, edits: PRICES, settings, template: read('22280.json') });
+  assert.deepEqual(bleachRev.blockers, []);
+  assert.equal(byTitle(bleachRev.skuAttrs, '适用衣物颜色').value, '白色');
+  assert.equal(byTitle(bleachRev.skuAttrs, '单件净含量', 'select').value, '501g-1kg');
+  assert.equal(byTitle(bleachRev.skuAttrs, '单件净含量', 'numbers').value, '680g');
+
+  // 100005094434 洗衣凝珠（21488）：54颗、12g、盒装、全部3项功效、销售单位=盒
+  const pods = {
+    ...base,
+    skuId: '100005094434',
+    title: '奥妙洗衣凝珠54颗(18*3盒)去渍除菌留香三合一 除螨浓缩洗衣液 樱花香',
+    leafCategory: '洗衣凝珠',
+    packList: '奥妙洗衣凝珠54颗(18*3盒)',
+    params: [
+      { name: '功效', value: '去污/去渍 除菌 除螨' },
+      { name: '香型', value: '花香型' },
+      { name: '颗数', value: '54颗' },
+      { name: '单颗规格', value: '12g' },
+      { name: '包装规格', value: '3盒' },
+    ],
+    variants: [{ skuId: '100005094434', values: { 香型规格: '【3效合1】樱花3腔18颗*3' } }],
+    vc: { cateIds: ['15901', '15904', '21488'], brandId: 3709, model: '洗衣凝珠', lengthMm: 240, widthMm: 196, heightMm: 130, weightKg: 1.12 },
+  };
+  const podsRev = buildReview({ product: pods, edits: { ...PRICES, attrOverrides: { 保质期: '3年' } }, settings, template: read('21488.json') });
+  assert.equal(podsRev.ready, true, JSON.stringify(podsRev.issues));
+  assert.equal(byTitle(podsRev.skuAttrs, '颗数').value, '54颗');
+  assert.equal(byTitle(podsRev.skuAttrs, '单颗规格').value, '12g');
+  assert.equal(byTitle(podsRev.skuAttrs, '包装形式').value, '盒装');
+  assert.equal(byTitle(podsRev.skuAttrs, '功效').value, '去污/去渍、除菌、除螨');
+  assert.ok(podsRev.warnings.some((w) => /销售单位按推断填写：盒/.test(w)));
+});

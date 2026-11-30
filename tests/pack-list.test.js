@@ -238,3 +238,57 @@ test('牙膏按清单与所选规格补齐总净含量与包装数量（单支�
   assert.equal(mapOf(toothpaste({ packList: '牙膏120g*2+赠品牙膏50g' }))['总净含量'], undefined);
   assert.equal(mapOf(toothpaste({ packList: '牙膏*2', pageConfig: { skuid: '1001', colorSize: [{ skuId: '1001', 香型规格: '2支120g' }] } }))['总净含量'], undefined);
 });
+
+test('洗衣粉清单描述后接尾部乘数、漂白剂单件净含量、洗衣凝珠总颗数与单颗规格均可准确解析', () => {
+  const mapOf = (raw) => Object.fromEntries(normalizeProduct(raw).params.map((x) => [x.name, x.value]));
+
+  // 4486432 洗衣粉：2.8KG 与 ×1 之间有纯文字描述“含天然酵素”
+  assert.deepEqual(mapOf({
+    skuId: '4486432',
+    packList: '奥妙深层洁净洗衣粉2.8KG 含天然酵素×1',
+    wareInfo: { category_id: '15925', sale_attributes: '[{"saleName":"香型规格","saleValue":"【深层洁净】2.8kg"}]' },
+  }), { 总净含量: '2800g', 包装规格: '1件' });
+  // 安全边界：中间含数字或斜杠时不误匹配尾部乘数
+  assert.deepEqual(mapOf({ packList: '洗衣粉2.8KG 2袋×1' }), {});
+
+  // 100010303399 漂白/彩漂（22280）：按单件补齐单件净含量
+  const bleach = mapOf({
+    skuId: '100010303399',
+    crumbs: ['家庭清洁/纸品', '衣物清洁/护理', '爆炸盐/校服净/漂白/彩漂', '奥妙（OMO）'],
+    packList: '奥妙白漂液 680GX1',
+    wareInfo: { category_id: '22280', sale_attributes: '[{"saleName":"规格","saleValue":"【白漂液】"}]' },
+  });
+  assert.deepEqual(bleach, { 总净含量: '680g', 单件净含量: '680g', 包装规格: '1件' });
+
+  // 100005094434 洗衣凝珠（21488）：18颗*3 算总颗数 54颗（不是 18颗），shortTitle 的 54颗*12g 解析单颗规格 12g
+  const pods = normalizeProduct({
+    skuId: '100005094434',
+    domTitle: '奥妙洗衣凝珠54颗(18*3盒)去渍除菌留香三合一 多色洗衣球 除螨浓缩洗衣液 樱花香',
+    crumbs: ['家庭清洁/纸品', '衣物清洁/护理', '洗衣凝珠', '奥妙（OMO）'],
+    packList: '奥妙洗衣凝珠54颗(18*3盒)去渍除菌留香三合一 多色洗衣球 除螨浓缩洗衣液 樱花香',
+    wareInfo: {
+      category_id: '21488',
+      features2: 'shortTitle:奥妙 三合一 洗衣凝珠 54颗*12g',
+      sale_attributes: '[{"saleName":"香型规格","saleValue":"【3效合1】樱花3腔18颗*3"}]',
+    },
+  });
+  const podsMap = Object.fromEntries(pods.params.map((x) => [x.name, x.value]));
+  assert.deepEqual(podsMap, { 颗数: '54颗', 单颗规格: '12g', 包装规格: '3盒' });
+  assert.equal(withPackListParams(pods), pods, '重复调用保持幂等');
+
+  // 单盒凝珠与单颗 ml 写法，以及含赠品/超范围单颗克重安全边界
+  const singlePod = mapOf({
+    skuId: '1000999',
+    domTitle: '洗衣凝珠20颗装 10ml/颗',
+    wareInfo: { category_id: '21488', sale_attributes: '[{"saleName":"香型规格","saleValue":"【樱花】20颗"}]' },
+  });
+  assert.equal(singlePod['颗数'], '20颗');
+  assert.equal(singlePod['单颗规格'], '10ml');
+  const unsafePod = mapOf({
+    skuId: '1000998',
+    domTitle: '洗衣凝珠18颗+赠6颗 100g/颗',
+    wareInfo: { category_id: '21488' },
+  });
+  assert.equal(unsafePod['颗数'], undefined);
+  assert.equal(unsafePod['单颗规格'], undefined);
+});

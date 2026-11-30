@@ -20,7 +20,7 @@
   "interpretation": "该类目经营清洗内衣裤及贴身衣物的内衣洗衣液、内衣洗衣皂。该类目为实物类目，仅能挂靠实物商品。",
   "publishCategoryId": "29136",
   "publishCategoryName": "内衣洗衣液/皂",
-  "capturedAt": "2026-11-09T12:37:31.445Z",
+  "capturedAt": "2026-11-30T07:46:18.672Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -751,57 +751,6 @@
   ],
   "productProps": [
     {
-      "field": "230796",
-      "title": "保质期",
-      "type": "ShopAttrMultiInputUnit",
-      "required": true,
-      "options": [
-        {
-          "label": "",
-          "value": ""
-        }
-      ],
-      "segments": [
-        {
-          "name": "",
-          "units": [
-            "天",
-            "个月",
-            "年"
-          ]
-        }
-      ],
-      "group": "必填属性"
-    },
-    {
-      "field": "261972",
-      "title": "产品PH值",
-      "type": "ShopAttrSelect",
-      "options": [
-        {
-          "label": "酸性",
-          "value": "1570421"
-        },
-        {
-          "label": "弱酸性",
-          "value": "1570422"
-        },
-        {
-          "label": "碱性",
-          "value": "1570423"
-        },
-        {
-          "label": "弱碱性",
-          "value": "1570424"
-        },
-        {
-          "label": "中性",
-          "value": "1570425"
-        }
-      ],
-      "group": "重要属性"
-    },
-    {
       "field": "261971",
       "title": "去污能力",
       "type": "ShopAttrSelect",
@@ -962,22 +911,6 @@
         {
           "label": "进口",
           "value": "1325967"
-        }
-      ],
-      "group": "其他属性"
-    },
-    {
-      "field": "261868",
-      "title": "是否含磷",
-      "type": "ShopAttrSelect",
-      "options": [
-        {
-          "label": "含磷",
-          "value": "1563497"
-        },
-        {
-          "label": "不含磷",
-          "value": "1563498"
         }
       ],
       "group": "其他属性"
@@ -1179,6 +1112,29 @@
       "group": "必填属性"
     },
     {
+      "field": "230796",
+      "title": "保质期",
+      "type": "ShopAttrMultiInputUnit",
+      "required": true,
+      "options": [
+        {
+          "label": "",
+          "value": ""
+        }
+      ],
+      "segments": [
+        {
+          "name": "",
+          "units": [
+            "天",
+            "个月",
+            "年"
+          ]
+        }
+      ],
+      "group": "必填属性"
+    },
+    {
       "field": "207923",
       "title": "香型",
       "type": "ShopAttrSelect",
@@ -1252,6 +1208,50 @@
         }
       ],
       "group": "重要属性"
+    },
+    {
+      "field": "261972",
+      "title": "产品PH值",
+      "type": "ShopAttrSelect",
+      "options": [
+        {
+          "label": "酸性",
+          "value": "1570421"
+        },
+        {
+          "label": "弱酸性",
+          "value": "1570422"
+        },
+        {
+          "label": "碱性",
+          "value": "1570423"
+        },
+        {
+          "label": "弱碱性",
+          "value": "1570424"
+        },
+        {
+          "label": "中性",
+          "value": "1570425"
+        }
+      ],
+      "group": "重要属性"
+    },
+    {
+      "field": "261868",
+      "title": "是否含磷",
+      "type": "ShopAttrSelect",
+      "options": [
+        {
+          "label": "含磷",
+          "value": "1563497"
+        },
+        {
+          "label": "不含磷",
+          "value": "1563498"
+        }
+      ],
+      "group": "其他属性"
     }
   ]
 }

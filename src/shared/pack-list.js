@@ -22,7 +22,47 @@ const TOOTHPASTE_BUNDLE_PREFIX = /([2-9]|[1-9]\d+)\s*(支)装?\s*$/;
 const TOOTHPASTE_TRAILING_COUNT = /(?<![\d.])([1-9]\d*)\s*(支)装?$/;
 const TOOTHPASTE_ACCESSORY_WORD = /牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器/;
 const TOOTHPASTE_TRAILING_ACCESSORY = /(?:\s*[+＋]\s*|\s*(?:另|再)?[赠送]\s*)(?:(?:\d+\s*[支把个盒套]?)?[\u4e00-\u9fffA-Za-z]*?(?:牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器)(?:\s*[*×x]?\s*\d+\s*[支把个盒套]?)?)\s*$/i;
+const POD_UNSAFE = /[+＋赠送]|\d\s*[-~～至到]\s*\d/;
+const POD_MULT_RE = /(?<![\d.])([1-9]\d*)\s*颗\s*[*×x]\s*([1-9]\d*)(?!\s*(?:mg|毫克|kg|千克|公斤|斤|g|克|ml|毫升|l|升|[\d.]))/gi;
+const POD_COUNT_RE = /(?<![\d.])([1-9]\d*)\s*颗/g;
+const POD_UNIT_PATTERNS = [
+  /(?<![\d.])(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)\s*[/／]\s*颗/gi,
+  /单颗\s*(?:约)?\s*(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)(?![a-z])/gi,
+  /(?<![\d.])(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)\s*[*×x]\s*[1-9]\d*\s*颗/gi,
+  /(?<![\d.])[1-9]\d*\s*颗\s*[*×x]\s*(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)(?![a-z])/gi,
+];
 const hasMeasure = (text) => [...String(text ?? '').matchAll(MEASURE)].length > 0;
+
+function readPodCount(value) {
+  const text = toHalfWidth(value).trim();
+  if (!text) return undefined;
+  if (POD_UNSAFE.test(text)) return null;
+  const mults = [...text.matchAll(POD_MULT_RE)].map((m) => Number(m[1]) * Number(m[2]));
+  if (mults.length) {
+    const unique = new Set(mults);
+    return unique.size === 1 ? [...unique][0] : null;
+  }
+  const counts = [...text.matchAll(POD_COUNT_RE)].map((m) => Number(m[1]));
+  if (!counts.length) return undefined;
+  const unique = new Set(counts);
+  return unique.size === 1 ? [...unique][0] : null;
+}
+
+function readPodUnitSize(value) {
+  const text = toHalfWidth(value).trim();
+  if (!text || /毛重|含包装重/.test(text)) return undefined;
+  const found = new Set();
+  for (const re of POD_UNIT_PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const n = Number(m[1]);
+      const rawUnit = m[2].toLowerCase();
+      const unit = rawUnit === '克' || rawUnit === 'g' ? 'g' : 'ml';
+      if (Number.isFinite(n) && n >= 1 && n <= 50) found.add(`${n}${unit}`);
+    }
+  }
+  if (!found.size) return undefined;
+  return found.size === 1 ? [...found][0] : null;
+}
 
 function stripToothpasteAccessory(value) {
   let out = toHalfWidth(value).trim();
@@ -92,15 +132,22 @@ function readSize(value, corroboratingList, { toothpaste = false } = {}) {
   const size = measure(last);
   if (!size.n || !Number.isFinite(size.n) || matches.some((m) => !sameSize(measure(m), size))) return null;
 
-  // 名称里可以重复标注含量。件数紧跟最后一个含量，后面可以有用途等描述。
+  // 名称里可以重复标注含量。件数紧跟最后一个含量，或隔着纯文字描述后写在末尾（如“2.8KG 含天然酵素×1”）。
   const prefix = text.slice(0, last.index);
   let suffix = text.slice(last.index + last[0].length).replace(/^\s*\([^\d()*×+]*\)/, '');
   const copies = suffix.match(COPIES);
   const adjacent = copies ? null : suffix.match(ADJACENT_COUNT);
+  const trailing = !copies && !adjacent ? suffix.match(LIST_COUNT) : null;
+  const trailingOk = Boolean(trailing && !/[\d./*×x]/i.test(suffix.slice(0, trailing.index)));
   if (copies || adjacent) suffix = suffix.slice((copies || adjacent)[0].length);
+  else if (trailingOk) suffix = suffix.slice(0, trailing.index);
   if (MORE_COUNTS.test(prefix) || MORE_COUNTS.test(suffix) || /^\s*[.\d/]/.test(suffix)) return null;
-  const count = copies?.[2] ?? adjacent?.[1];
-  return { ...size, count: count == null ? null : Number(count), container: copies?.[3] || copies?.[1] || adjacent?.[2] || '' };
+  const count = copies?.[2] ?? adjacent?.[1] ?? (trailingOk ? trailing[1] : null);
+  return {
+    ...size,
+    count: count == null ? null : Number(count),
+    container: copies?.[3] || copies?.[1] || adjacent?.[2] || (trailingOk ? trailing[2] || '' : ''),
+  };
 }
 
 const sameSize = (a, b) => a.n === b.n && a.unit === b.unit;
@@ -185,14 +232,15 @@ export function withPackListParams(product) {
   const params = product.params ?? [];
   const param = (name) => params.find((p) => p?.name === name)?.value;
   const leafId = product.vc?.cateIds?.at(-1);
-  const needsPerItem = ['磨砂膏', '洗洁精'].includes(product.leafCategory) || ['34485', '15930'].includes(leafId);
+  const needsPerItem = ['磨砂膏', '洗洁精', '爆炸盐/校服净/漂白/彩漂'].includes(product.leafCategory) || ['34485', '15930', '22280'].includes(leafId);
   const soap = product.leafCategory === '普通洗衣皂' || leafId === '15926';
   const detergent = product.leafCategory === '普通洗衣液' || leafId === '15924';
   const toothpaste = product.leafCategory === '牙膏' || leafId === '16806';
+  const pods = product.leafCategory === '洗衣凝珠' || leafId === '21488';
 
   const current = currentAttributes(product);
   const extra = [];
-  for (const name of ['总净含量', '包装规格', '单件净含量', ...(toothpaste ? ['包装数量'] : [])]) {
+  for (const name of ['总净含量', '包装规格', '单件净含量', ...(toothpaste ? ['包装数量'] : []), ...(pods ? ['颗数', '单颗规格'] : [])]) {
     const values = new Set(current.filter((p) => p?.name === name && p.value).map((p) => p.value));
     if (!param(name) && values.size === 1) extra.push({ name, value: [...values][0] });
   }
@@ -203,11 +251,35 @@ export function withPackListParams(product) {
   const packQty = attribute('包装数量');
   const stated = pack && toHalfWidth(pack).trim().match(PACK_COUNT);
   const packList = product.packList || param('包装清单');
-  const specTexts = [...params, ...current].filter((p) => /规格$/.test(p?.name) && p.name !== '包装规格'
+  const specTexts = [...params, ...current].filter((p) => /规格$/.test(p?.name) && p.name !== '包装规格' && p.name !== '单颗规格'
     && !(soap && p.name === '销售规格' && /^[1-9]\d*块$/.test(p.value))).map((p) => p.value);
   if (soap && !param('销售规格')) {
     const counts = new Set([packList, ...specTexts, product.title].map((text) => soapSize(text)?.count).filter(Boolean));
     if (counts.size === 1) extra.push({ name: '销售规格', value: `${[...counts][0]}块` });
+  }
+  if (pods) {
+    if (!attribute('颗数')) {
+      const specCounts = [...new Set(specTexts.map(readPodCount).filter((v) => v !== undefined))];
+      if (specCounts.length === 1 && specCounts[0] != null) {
+        extra.push({ name: '颗数', value: `${specCounts[0]}颗` });
+      } else if (!specCounts.length) {
+        const fallbackCounts = [...new Set([packList, product.vc?.shortTitle, product.title].map(readPodCount).filter((v) => v !== undefined))];
+        if (fallbackCounts.length === 1 && fallbackCounts[0] != null) {
+          extra.push({ name: '颗数', value: `${fallbackCounts[0]}颗` });
+        }
+      }
+    }
+    if (!attribute('单颗规格')) {
+      const specSizes = [...new Set(specTexts.map(readPodUnitSize).filter((v) => v !== undefined))];
+      if (specSizes.length === 1 && specSizes[0] != null) {
+        extra.push({ name: '单颗规格', value: specSizes[0] });
+      } else if (!specSizes.length) {
+        const fallbackSizes = [...new Set([packList, product.vc?.shortTitle, product.title].map(readPodUnitSize).filter((v) => v !== undefined))];
+        if (fallbackSizes.length === 1 && fallbackSizes[0] != null) {
+          extra.push({ name: '单颗规格', value: fallbackSizes[0] });
+        }
+      }
+    }
   }
   const result = () => extra.length
     ? { ...product, params: [...params.filter((p) => !extra.some(({ name }) => p?.name === name)), ...extra] }

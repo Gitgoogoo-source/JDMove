@@ -177,3 +177,12 @@ test('调味油的产地级联控件不能写入推断或采集到的纯文本�
     assert.deepEqual(buildPropPlan([{ ...attr, required: true }], source).missingRequired, ['产地']);
   }
 });
+
+test('buildPropPlan: 多选属性支持空格分隔并保留选项内斜杠，超上限时按 maxLength 截断', () => {
+  const scope = { field: '182060', title: '去污范围', kind: 'multi', maxLength: 3, options: [opt('油渍', '1'), opt('汗渍', '2'), opt('血渍', '3')] };
+  const effect = { field: '169754', title: '功效', kind: 'multi', maxLength: 2, options: [opt('去污/去渍', 'a'), opt('护色/增艳', 'b'), opt('亮白/去黄', 'c')] };
+  assert.deepEqual(buildPropPlan([scope], { params: [{ name: '去污范围', value: '汗渍 油渍' }] }).values['182060'], ['2', '1']);
+  assert.deepEqual(buildPropPlan([scope], { params: [{ name: '去污范围', value: '血渍 汗渍' }] }).values['182060'], ['3', '2']);
+  assert.deepEqual(buildPropPlan([effect], { params: [{ name: '功效', value: '护色/增艳 去污/去渍 亮白/去黄' }] }).values['169754'], ['b', 'a']);
+  assert.deepEqual(buildPropPlan([effect], { params: [{ name: '功效', value: '亮白/去黄' }] }).values['169754'], ['c']);
+});

@@ -299,6 +299,44 @@ function convertSelect(attr, raw, lenient) {
   return hit ? hit.value : null;
 }
 
+const MULTI_COARSE_SEP = /[,，、;；|]+/;
+
+function matchMulti(options, raw, maxLength = 0) {
+  const list = (options ?? []).filter((o) => o && o.label);
+  const text = String(raw ?? '').trim();
+  if (!list.length || !text) return null;
+  const exact = (s) => list.find((o) => normalizeName(o.label) === normalizeName(s)) ?? null;
+  const whole = exact(text);
+  if (whole) return [whole.value];
+  const values = [];
+  for (const chunk of text.split(MULTI_COARSE_SEP).map((s) => s.trim()).filter(Boolean)) {
+    const chunkExact = exact(chunk);
+    if (chunkExact) {
+      values.push(chunkExact.value);
+      continue;
+    }
+    for (const token of chunk.split(/\s+/).filter(Boolean)) {
+      const hit = exact(token) ?? (!token.includes('/') ? matchOption(list, token) : null);
+      if (hit) {
+        values.push(hit.value);
+        continue;
+      }
+      if (token.includes('/')) {
+        const subHits = token.split('/').map((p) => p.trim()).filter(Boolean).map((p) => matchOption(list, p)).filter(Boolean);
+        if (subHits.length) {
+          values.push(...subHits.map((o) => o.value));
+          continue;
+        }
+      }
+      const fallback = matchOption(list, token);
+      if (fallback) values.push(fallback.value);
+    }
+  }
+  const unique = [...new Set(values)];
+  if (!unique.length) return null;
+  return maxLength > 0 ? unique.slice(0, maxLength) : unique;
+}
+
 /**
  * @param {{lenient?: boolean}} [opts] lenient：源数据里确有该属性但选项对不上时，退到“其它”
  */
@@ -307,14 +345,7 @@ function convertForAttr(attr, raw, { lenient = false } = {}) {
   if (attr.type === 'ShopAttrAddress') return null;
   if (attr.kind === 'select') return convertSelect(attr, raw, lenient);
   if (attr.kind === 'numbers') return parseNumberParts(raw, numberSegments(attr));
-  if (attr.kind === 'multi') {
-    const hits = splitValues(raw)
-      .map((piece) => matchOption(attr.options, piece))
-      .filter(Boolean)
-      .map((o) => o.value);
-    const unique = [...new Set(hits)];
-    return unique.length ? unique : null;
-  }
+  if (attr.kind === 'multi') return matchMulti(attr.options, raw, attr.maxLength);
   const text = convertInputValue(raw, attr.suffix);
   if (!text) return null;
   return attr.maxLength > 0 ? text.slice(0, attr.maxLength) : text;

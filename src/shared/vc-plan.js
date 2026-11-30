@@ -34,10 +34,26 @@ export const BUILTIN_ATTR_DEFAULTS = Object.freeze({ 适用场景: '通用', 是
 
 // 标题明确写了“印花”（且非“无印花”）时，内置默认值优先判“印花”；采集参数/用户设置/属性覆盖仍优先于它
 const PRINTED_TITLE_RE = /(?<!无)印花/;
-export const builtinAttrDefaultsFor = (product) =>
-  PRINTED_TITLE_RE.test(String(product?.title ?? ''))
-    ? { ...BUILTIN_ATTR_DEFAULTS, 是否印花: '印花' }
-    : BUILTIN_ATTR_DEFAULTS;
+const PACK_SPEC_CONTAINER_RE = /^[1-9]\d*\s*([瓶桶罐袋盒箱])$/;
+const SPECIAL_PACK_TITLE_RE = /礼盒|礼包|组合|混合/;
+const WHITE_BLEACH_RE = /白漂/;
+const NON_WHITE_BLEACH_RE = /彩漂|彩衣|彩色|通用/;
+
+export function builtinAttrDefaultsFor(product) {
+  const title = String(product?.title ?? '');
+  const out = {
+    ...BUILTIN_ATTR_DEFAULTS,
+    ...(PRINTED_TITLE_RE.test(title) ? { 是否印花: '印花' } : {}),
+  };
+  const packSpec = (product?.params ?? []).find((p) => p?.name === '包装规格')?.value;
+  const packContainer = !SPECIAL_PACK_TITLE_RE.test(title) ? String(packSpec ?? '').trim().match(PACK_SPEC_CONTAINER_RE)?.[1] : '';
+  if (packContainer) out['包装形式'] = `${packContainer}装`;
+  const isBleach = product?.leafCategory === '爆炸盐/校服净/漂白/彩漂' || product?.vc?.cateIds?.at(-1) === '22280';
+  if (isBleach && WHITE_BLEACH_RE.test(title) && !NON_WHITE_BLEACH_RE.test(title)) {
+    out['适用衣物颜色'] = '白色';
+  }
+  return out;
+}
 
 const positive = (v) => {
   const n = Number(v);
@@ -266,6 +282,9 @@ function inferSaleUnit(product, edits, spec) {
     .filter(([, at]) => at >= 0)
     .sort((a, b) => a[1] - b[1])[0]?.[0];
   if (fromPack) return { unit: fromPack, from: `包装形式 ${pack}` };
+  const packSpec = String(edits?.attrOverrides?.['包装规格'] ?? (product?.params ?? []).find((p) => p?.name === '包装规格')?.value ?? '').trim();
+  const fromPackSpec = packSpec.match(PACK_SPEC_CONTAINER_RE)?.[1];
+  if (fromPackSpec) return { unit: fromPackSpec, from: `包装规格 ${packSpec}` };
   const fromSpec = spec.quantities.map((q) => q.unit).filter((u) => UNIT_WORDS.includes(u)).at(-1);
   if (fromSpec) return { unit: fromSpec, from: `规格 ${spec.text}` };
   return { unit: DEFAULT_SALE_UNIT, from: '默认' };

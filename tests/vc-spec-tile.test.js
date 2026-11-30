@@ -492,3 +492,62 @@ test('16806 牙膏真实发布页结构：行内香型规格、无标题总净�
   assert.equal(packInput.querySelector('input').value, '6');
   assert.equal(drawer.style.maxWidth, '', '关闭抽屉后还原内联宽度');
 });
+
+test('SKU 多选抽屉保留选项名里的斜杠（护色/增艳、去污/去渍），整词未命中时再按斜杠拆分', async () => {
+  const slashOpts = ['去污/去渍', '护色/增艳', '除菌', '除螨'];
+  const slashMulti = multiSelect(slashOpts, slashOpts.slice(0, 2));
+  const page = skuDrawer([skuField('功效', slashMulti.control)], [slashMulti.popup]);
+  const res = await load(page).vcFillSkuAttrs({ values: { 功效: '护色/增艳 去污/去渍' } });
+  assert.equal(res.confirmed, true);
+  assert.deepEqual([...res.missing], []);
+  assert.deepEqual(slashMulti.tags.children.map((t) => t.textContent), ['护色/增艳', '去污/去渍']);
+
+  const sepOpts = ['除菌', '除螨', '留香'];
+  const sepMulti = multiSelect(sepOpts, sepOpts);
+  const page2 = skuDrawer([skuField('功效', sepMulti.control)], [sepMulti.popup]);
+  const res2 = await load(page2).vcFillSkuAttrs({ values: { 功效: '除菌/除螨' } });
+  assert.equal(res2.confirmed, true);
+  assert.deepEqual(sepMulti.tags.children.map((t) => t.textContent), ['除菌', '除螨']);
+});
+
+test('SKU 保质期兜底读取 features.sldays 字段，且 22280 漂白液可从标准产品升级 1瓶', async () => {
+  const pack = quantityPopover('', ['瓶', '罐', '袋', '桶', '件'], '瓶');
+  const shelf = quantityPopover('', ['天', '个月', '年'], '年');
+  const page = skuDrawer([skuField('包装规格', pack.trigger), skuField('保质期', shelf.trigger)], [pack.pop, shelf.pop]);
+  page.tr.append(el('td', {}, [el('div.shop-standard-product-attributes', { ownText: '除菌亮白漂白液 680g/瓶' })]));
+  const util = {
+    sleep: async () => {},
+    qsa: (sel, root = page.body) => root.querySelectorAll(sel),
+    visible: (n) => !!(n && n.offsetParent),
+    textOf: (n) => (n ? String(n.textContent).replace(/\s+/g, ' ').trim() : ''),
+    norm: (s) => String(s ?? '').toLowerCase().replace(/[\s:：,，()（）\[\]【】*＊/、\-_.]/g, ''),
+    waitFor: async (fn) => {
+      for (let i = 0; i < 5; i += 1) {
+        const v = fn();
+        if (v) return v;
+      }
+      return null;
+    },
+    setNativeValue: (n, v) => { n.value = v; n.onInput?.(v); },
+    click: (n) => n.click(),
+    buttonByText: (label, root) => root.querySelectorAll('button').find((b) => b.textContent === label),
+  };
+  const backend = {
+    __vc: true,
+    getFApi: () => ({ getValue: (f) => (f === 'features.sldays' ? '730' : null) }),
+    util,
+    mediaUtil: { commitInput: (n, v) => (n.value = v) },
+    vcUtil: { vcSkuRows: () => [page.tr], cellOf: () => page.drawerTrigger },
+  };
+  class Ev {}
+  vm.runInNewContext(SRC, { window: { __JDMOVE__: { backend } }, document: page.body, MouseEvent: Ev, KeyboardEvent: Ev });
+  const res = await backend.vcFillSkuAttrs({
+    values: { 包装规格: '1件' },
+    quantityFields: { numbers: { 包装规格: '1件', 单件净含量: '680g' } },
+    useRecognizedPack: true,
+  });
+  assert.equal(res.confirmed, true);
+  assert.equal(pack.trigger.value, '1瓶');
+  assert.equal(res.recognizedPack, '1瓶');
+  assert.equal(shelf.trigger.value, '730天');
+});

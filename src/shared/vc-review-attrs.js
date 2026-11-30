@@ -58,7 +58,13 @@ function skuValue(attr, raw, units) {
     const labels = optionLabels(attr);
     if (attr.kind === 'multi') {
       const exact = exactOption(labels, raw);
-      const choices = exact ? [exact] : String(raw).split(/[\s,，、/;；|]+/).map((s) => exactOption(labels, s)).filter(Boolean);
+      const choices = exact
+        ? [exact]
+        : String(raw).split(/[\s,，、;；|]+/).filter(Boolean).flatMap((token) => {
+            const hit = exactOption(labels, token);
+            if (hit) return [hit];
+            return token.includes('/') ? token.split('/').map((s) => exactOption(labels, s)).filter(Boolean) : [];
+          });
       const hits = [...new Set(choices)].slice(0, attr.maxLength || choices.length);
       return hits.length ? { value: hits.join('、') } : { bad: `“${raw}”不在可选项里` };
     }
