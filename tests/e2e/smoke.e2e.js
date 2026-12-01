@@ -269,6 +269,7 @@ test('品牌组可折叠、整组选中并随商品勾选和状态筛选更新',
   const [first, second, other, unknown, pending] = ids;
   const firstBrand = `${brand}（JD）`;
   const otherBrand = `${brand}乙`;
+  const packList = '洗洁精500mL×1瓶\n补充装300mL×2袋';
   const groupCheck = page.getByRole('checkbox', { name: `全选品牌组 ${firstBrand}`, exact: true });
   const otherCheck = page.getByRole('checkbox', { name: `全选品牌组 ${otherBrand}`, exact: true });
   const toggle = page.getByRole('button', { name: new RegExp(`^${firstBrand}`) });
@@ -277,16 +278,16 @@ test('品牌组可折叠、整组选中并随商品勾选和状态筛选更新',
   const checkAll = page.locator('#checkAll');
 
   try {
-    await page.evaluate(async ({ ids, firstBrand, secondBrand, otherBrand }) => {
+    await page.evaluate(async ({ ids, firstBrand, secondBrand, otherBrand, packList }) => {
       const { itemRepo } = await import('/src/lib/chrome-env.js');
       await itemRepo.addTasks(ids);
       for (const [index, name] of [firstBrand, secondBrand, otherBrand, 123].entries()) {
         await itemRepo.update(ids[index], {
           status: index === 1 ? 'need_action' : 'collected',
-          product: { title: `商品 ${ids[index]}`, brand: { name } },
+          product: { title: `商品 ${ids[index]}`, brand: { name }, packList: index === 0 ? packList : '' },
         });
       }
-    }, { ids, firstBrand, secondBrand: `${brand}(jd)`, otherBrand });
+    }, { ids, firstBrand, secondBrand: `${brand}(jd)`, otherBrand, packList });
     await toggle.filter({ hasText: '2 件' }).waitFor();
     await page.getByRole('checkbox', { name: '全选品牌组 未识别品牌', exact: true }).waitFor();
     assert.equal(await row(pending).isVisible(), true);
@@ -299,8 +300,10 @@ test('品牌组可折叠、整组选中并随商品勾选和状态筛选更新',
     assert.equal(await checkAll.evaluate((node) => node.indeterminate), true);
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#btnExportXlsx').click()]);
     assert.match(download.suggestedFilename(), /^采集数据-\d+\.xlsx$/);
-    const [, ...exportedRows] = await readXlsxRows(await readFile(await download.path()));
+    const [header, ...exportedRows] = await readXlsxRows(await readFile(await download.path()));
+    assert.equal(header[6], '包装清单');
     assert.deepEqual(exportedRows.map((row) => row[3]), [first, second]);
+    assert.deepEqual(exportedRows.map((row) => row[6] ?? ''), [packList, '']);
 
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
