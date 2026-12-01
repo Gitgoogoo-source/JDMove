@@ -1,7 +1,7 @@
 // VC 发布页字段写入值（shared/vc-form-values.js）：全部转字符串、按页面规则控制小数位和范围
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decimalText, vcFormEntries } from '../src/shared/vc-form-values.js';
+import { decimalText, parseSheetPrice, vcFormEntries } from '../src/shared/vc-form-values.js';
 
 const PLAN = {
   model: ' V2833-D ',
@@ -32,6 +32,18 @@ test('decimalText: 四舍五入到指定小数位，不补零、不出科学计�
   assert.equal(decimalText('12.50', 2), '12.5');
   assert.equal(decimalText('abc', 2), '');
   assert.equal(decimalText(null, 2), '');
+});
+
+test('parseSheetPrice 识别货币符号和千分位，按发布页规则校验小数位与范围', () => {
+  assert.deepEqual(parseSheetPrice('jdPrice', '¥69.90'), { value: 69.9 });
+  assert.deepEqual(parseSheetPrice('marketPrice', '1,299.00元'), { value: 1299 });
+  assert.deepEqual(parseSheetPrice('jdPrice', '76.890000000000001'), { value: 76.89 });
+  assert.deepEqual(parseSheetPrice('costPrice', '50.1234'), { value: 50.1234 });
+  assert.match(parseSheetPrice('jdPrice', '69.999').error, /京东价.*最多 2 位小数/);
+  assert.match(parseSheetPrice('costPrice', '50.12345').error, /采购价.*最多 4 位小数/);
+  assert.match(parseSheetPrice('jdPrice', '0').error, /超出范围/);
+  assert.match(parseSheetPrice('jdPrice', '12,5').error, /不是数字/);
+  assert.match(parseSheetPrice('marketPrice', '#N/A').error, /市场价.*不是数字/);
 });
 
 test('vcFormEntries: 每个字段都是字符串，字段名是 fApi 的字段', () => {

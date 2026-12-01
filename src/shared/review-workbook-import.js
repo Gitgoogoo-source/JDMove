@@ -6,7 +6,7 @@ import { parseListingBook } from './listing-sheet.js';
 import { buildReview, issueText, reviewTemplate } from './vc-review.js';
 
 export const UNKNOWN_TABLE =
-  '认不出这个表格：上架表要有一列表头以“参考链接”开头；发布前检查表请上传插件导出的那份（不要删除隐藏的 _meta 工作表，也可以是「表格导入价格/ERP」的表）';
+  '无法识别表格。请上传有一列表头以“参考链接”开头的上架表，或插件导出的发布前检查表（保留隐藏的 _meta 工作表）。';
 const PUBLISHABLE = new Set(['collected', 'failed', 'need_action']);
 const BUSY_REASONS = { pending: '还没采集', collecting: '正在采集', publishing: '正在发布' };
 export const TEMPLATE_CHANGED = '换了上架模板，这一轮不发布：请重新生成发布前检查表，核对新模板的属性后再上传';
@@ -46,7 +46,7 @@ export function readBookBase(sheets) {
 }
 
 /**
- * 上传的表格是哪一种：发布前检查表（有 _meta，或旧的单表格式/价格ERP表）、上架表（有“参考链接”列）
+ * 识别上传的上架表和发布前检查表，兼容旧版单表
  * @returns {{kind: 'review'|'listing'|null, meta?: object|null, error?: string}}
  */
 export function workbookKind(sheets) {

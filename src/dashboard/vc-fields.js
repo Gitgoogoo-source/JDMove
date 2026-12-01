@@ -48,7 +48,7 @@ export function vcFields(item, vcSettings = {}) {
   const node = h(
     'fieldset',
     {},
-    h('legend', {}, 'VC 自营（这几项采集不到，需要手动填写；商品多时可用“表格导入价格/ERP”批量填写）'),
+    h('legend', {}, 'VC 自营（价格和 ERP 可用任务面板的「上传表格」批量填写）'),
     h('div', { class: 'row3' }, ...Object.entries(VC_PRICE_LABELS).map(([k, label]) => field(`${label}（元）`, prices[k]))),
     h('div', { class: 'row2' }, field('协议价（元）', agreementPrice, '不填进发布页；发布成功后写进上架总表（上架表里有“协议价”列时自动带过来）'), h('div')),
     h('div', { class: 'row2' }, field(ERP_LABELS.buyer, erp.buyer, '发布时在页面上输入 ERP 并选中对应的人'), field(ERP_LABELS.saler, erp.saler, '是同一个人时两个填一样的')),

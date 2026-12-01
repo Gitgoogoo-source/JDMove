@@ -6,7 +6,7 @@
 // 认得出的标准列（市场价、京东价、采购价、协议价、采购员ERP、销售员ERP、条形码、型号）一起导入：只在一行只有一个参考链接、
 // 且这个链接只出现在这一行（或几行填的值一样）时导入，否则不知道值属于哪个商品
 import { extractItemLinks } from './url-utils.js';
-import { parsePrice } from './vc-import.js';
+import { parseSheetPrice } from './vc-form-values.js';
 import { ERP_FORMAT_HINT, ERP_LABELS, isErpCode } from './vc-erp.js';
 import { normalizeUpc } from './sku-attrs.js';
 import { applyReviewValue } from './vc-review.js';
@@ -82,7 +82,7 @@ function cellLinks(text) {
 
 function readValue(key, raw) {
   const label = VALUE_LABELS[key];
-  if (PRICE_KEYS.includes(key)) return parsePrice(key, raw);
+  if (PRICE_KEYS.includes(key)) return parseSheetPrice(key, raw);
   if (key === 'buyer' || key === 'saler') return isErpCode(raw) ? { value: clean(raw) } : { error: `${label}“${short(raw)}”格式不对：${ERP_FORMAT_HINT}` };
   if (key === 'upc') return normalizeUpc(raw) ? { value: normalizeUpc(raw) } : { error: `${label}“${short(raw)}”不是有效的条形码（8~14 位数字，校验位要对）` };
   return clean(raw).length <= MODEL_MAX ? { value: clean(raw) } : { error: `${label}超过 ${MODEL_MAX} 个字` };

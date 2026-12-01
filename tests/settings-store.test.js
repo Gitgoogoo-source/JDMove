@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { listingEdit } from '../src/shared/listing-sheet.js';
 import { DEFAULT_SETTINGS, mergeSettings, validateSettings, parseAttrDefaults } from '../src/shared/settings.js';
 import {
   createItemRepository,
@@ -208,6 +209,45 @@ test('saveEdits never flips status and does not stack the edited note', async ()
   assert.equal(uncollected.message, '采集失败');
 
   assert.equal(await repo.saveEdits('nope', {}), null);
+});
+
+test('saveEditsMany 合并当前编辑内容，只写一次且保留任务状态', async () => {
+  const items = [
+    { ...newItem('100001'), status: 'collected', product: { title: '商品一' }, edits: { title: '保留', vc: { model: 'M1' } } },
+    {
+      ...newItem('100002'),
+      status: 'need_action',
+      product: { title: '商品二' },
+      message: '缺少 VC 价格',
+      edits: { vc: { jdPrice: 59 } },
+    },
+    newItem('100003'),
+  ];
+  const storage = memoryStorage({ items });
+  let writes = 0;
+  const repo = createItemRepository({
+    ...storage,
+    set: async (key, value) => {
+      writes++;
+      await storage.set(key, value);
+    },
+  });
+  const changed = await repo.saveEditsMany([
+    { id: '100001', edit: listingEdit({ jdPrice: 69.9, buyer: 'a', saler: 'a' }) },
+    { id: '100002', edit: listingEdit({ jdPrice: 59 }) },
+    { id: '100003', edit: listingEdit({ costPrice: 40 }) },
+    { id: '100099', edit: listingEdit({ costPrice: 40 }) },
+  ]);
+  assert.deepEqual(changed, ['100001', '100003']);
+  assert.equal(writes, 1);
+  assert.deepEqual((await repo.findById('100001')).edits, { title: '保留', vc: { model: 'M1', jdPrice: 69.9, erpCode: 'a' } });
+  assert.equal((await repo.findById('100002')).message, '缺少 VC 价格');
+  assert.deepEqual((await repo.findById('100003')).edits.vc, { costPrice: 40 });
+
+  await repo.saveEditsMany([{ id: '100002', edit: listingEdit({ jdPrice: 49 }) }]);
+  const updated = await repo.findById('100002');
+  assert.equal(updated.status, 'need_action');
+  assert.ok(updated.message.startsWith(EDITED_NOTE), updated.message);
 });
 
 test('publishResultPatch: 没发布成功时的状态——停在发布页记作需处理，失败照记，不带任何店铺字段', () => {

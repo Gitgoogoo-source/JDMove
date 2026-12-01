@@ -1,6 +1,6 @@
-// 读用户导入的表格文件 → 二维字符串数组（纯函数）：.xlsx（Excel / WPS）、.csv / .tsv / .txt。
+// 读取上传的工作簿（纯函数）：.xlsx（Excel / WPS）、.csv / .tsv / .txt。
 // 中文 Windows 的 Excel 另存的 CSV 是 GBK 编码，这里按 UTF-8 → GBK 依次尝试；“Unicode 文本”是带 BOM 的 UTF-16
-import { readXlsxRows, readXlsxSheets, MAX_SHEET_ROWS, TOO_MANY_ROWS } from './xlsx-read.js';
+import { readXlsxSheets, MAX_SHEET_ROWS, TOO_MANY_ROWS } from './xlsx-read.js';
 
 export const MAX_TABLE_FILE_BYTES = 20 * 1024 * 1024;
 const DELIMITERS = [',', '\t', ';'];
@@ -94,17 +94,6 @@ function checkBytes(bytes) {
   if (startsWith(bytes, OLE_SIG)) {
     throw new Error('不支持 .xls（Excel 97-2003）/ .et 格式，请在 Excel 或 WPS 里“另存为” .xlsx 或 CSV 后再导入');
   }
-}
-
-/**
- * 按文件内容（不看扩展名）识别格式并读出行（.xlsx 只读第一个工作表）
- * @param {Uint8Array} bytes
- * @returns {Promise<{rows: string[][], format: 'xlsx'|'csv'}>}
- */
-export async function readTableFile(bytes) {
-  checkBytes(bytes);
-  if (startsWith(bytes, ZIP_SIG)) return { rows: await readXlsxRows(bytes), format: 'xlsx' };
-  return { rows: limitRows(parseDelimited(decodeTableText(bytes))), format: 'csv' };
 }
 
 /**

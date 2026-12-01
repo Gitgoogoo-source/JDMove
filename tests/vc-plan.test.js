@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildVcPublishPlan, vcPreflight, vcTarget, vcTitle, vcActionLabel, vcWeightKg, defaultPackListing } from '../src/shared/vc-plan.js';
+import { ownErp, vcErpCodes, withErp } from '../src/shared/vc-erp.js';
 import { mergeSettings } from '../src/shared/settings.js';
 import { weightedLength } from '../src/shared/title.js';
 
@@ -238,6 +239,15 @@ test('buildVcPublishPlan: 采购员和销售员 ERP 可以不同；只填一个�
   const half = buildVcPublishPlan({ product: product(), edits: { vc: { ...PRICES, salerErp: 'xiaoshou.2' } }, settings: settings(), schema: SCHEMA });
   assert.deepEqual(half.erp, { buyer: '', saler: 'xiaoshou.2' });
   assert.ok(half.warnings.some((w) => /^采购员ERP 没有填写/.test(w)), half.warnings.join('\n'));
+});
+
+test('相同的采购员和销售员 ERP 共用 erpCode，单独填写的账号优先', () => {
+  assert.deepEqual(withErp({ jdPrice: 1, erpCode: 'old' }, { buyer: 'a', saler: 'a' }), { jdPrice: 1, erpCode: 'a' });
+  assert.deepEqual(withErp({ erpCode: 'old' }, { buyer: 'a', saler: 'b' }), { buyerErp: 'a', salerErp: 'b' });
+  assert.deepEqual(withErp({ erpCode: 'old' }, { buyer: '', saler: '' }), {});
+  assert.deepEqual(ownErp({ erpCode: 'x', salerErp: 'y' }), { buyer: 'x', saler: 'y' });
+  assert.deepEqual(vcErpCodes({ buyerErp: 'a' }, 'def'), { buyer: 'a', saler: 'def' });
+  assert.deepEqual(vcErpCodes(undefined, ''), { buyer: '', saler: '' });
 });
 
 test('buildVcPublishPlan: VC 不使用默认 UPC；没有条形码时只提醒（入仓需要）', () => {

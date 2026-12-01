@@ -10,7 +10,6 @@ import { parseReviewBook, publishPlan, readBookMeta, TEMPLATE_CHANGED, templateC
 import { newBatch } from '../src/shared/batch.js';
 import { buildXlsx } from '../src/shared/xlsx-write.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
-import { TEMPLATE_HEADER } from '../src/shared/vc-import.js';
 import { mergeSettings } from '../src/shared/settings.js';
 
 const read = (f) => JSON.parse(fs.readFileSync(new URL(`../templates/vc/${f}`, import.meta.url), 'utf8'));
@@ -205,9 +204,10 @@ test('publishPlan：不在任务列表（已发布移出或删掉）、没采集
   assert.equal(pending.skipped[0].reason, '还没采集', '有旧数据、重新采集还没跑的不发布');
 });
 
-test('workbookKind：上架表（参考链接列）、旧的单表格式和价格/ERP 表算发布前检查表、认不出的报错', () => {
+test('workbookKind：识别上架表和旧版价格表，未知格式报错', () => {
   assert.equal(workbookKind([{ name: 'S', rows: [['参考链接'], [link('100000000001')]] }]).kind, 'listing');
-  assert.deepEqual(workbookKind([{ name: 'S', rows: [TEMPLATE_HEADER, [link('1000001'), '', '', '9']] }]), { kind: 'review', meta: null });
+  const legacyRows = [['商品链接', 'SKU', '京东价（元）'], [link('1000001'), '', '9']];
+  assert.deepEqual(workbookKind([{ name: '商品', rows: legacyRows }]), { kind: 'review', meta: null });
   assert.deepEqual(workbookKind([{ name: 'S', rows: [['a', 'b']] }]), { kind: null, error: UNKNOWN_TABLE });
 });
 

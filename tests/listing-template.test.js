@@ -6,7 +6,7 @@ import { listingEdit, parseListingBook } from '../src/shared/listing-sheet.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
 import { applyReviewValue, buildReview, REVIEW_FIELDS, reviewOwnValue } from '../src/shared/vc-review.js';
 import { mergeSettings } from '../src/shared/settings.js';
-import { parsePrice } from '../src/shared/vc-import.js';
+import { parseSheetPrice } from '../src/shared/vc-form-values.js';
 import { parseApplyRows, pickPublishedSku } from '../src/shared/apply-list.js';
 
 const HEADER = LISTING_TEMPLATE_COLUMNS.map((c) => c.header);
@@ -47,7 +47,7 @@ test('上架表：协议价格式不对时提醒、不导入，其余照导', ()
   const parsed = parseListingBook([{ name: 'S', rows: [['参考链接', '协议价', '京东价'], ['https://item.jd.com/100114866451.html', '五十', '69.9']] }]);
   assert.deepEqual(parsed.values[0].values, { jdPrice: 69.9 });
   assert.match(parsed.problems[0].text, /协议价“五十”不是数字/);
-  assert.match(parsePrice('agreementPrice', '1.12345').error, /最多 4 位小数/);
+  assert.match(parseSheetPrice('agreementPrice', '1.12345').error, /最多 4 位小数/);
 });
 
 test('发布前检查：协议价是“价格与采销”里的选填项，不填不算缺，填的存进 edits.vc.agreementPrice', () => {

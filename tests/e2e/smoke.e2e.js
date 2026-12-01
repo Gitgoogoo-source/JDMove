@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as b from '../../scripts/e2e/browser.mjs';
 import { extUrl } from '../../scripts/e2e/config.mjs';
+import { readXlsxRows } from '../../src/shared/xlsx-read.js';
 
 const ONLINE = process.env.E2E_ONLINE === '1';
 const ONLINE_ITEM_URL = process.env.E2E_ITEM_URL ?? 'https://item.jd.com/100035179134.html';
@@ -74,6 +75,9 @@ test('弹窗页面正常渲染', async () => {
 test('任务面板正常渲染', async () => {
   const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
   assert.equal(await page.locator('#btnUpload').isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: '表格导入价格/ERP', exact: true, includeHidden: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '导出采集数据', exact: true }).count(), 0);
+  assert.equal(await page.locator('#btnExportXlsx').isVisible(), true);
   assert.deepEqual(problems, []);
 });
 
@@ -293,9 +297,10 @@ test('品牌组可折叠、整组选中并随商品勾选和状态筛选更新',
     await groupCheck.check();
     assert.match(await toggle.textContent(), /2 件 · 已选 2 件$/);
     assert.equal(await checkAll.evaluate((node) => node.indeterminate), true);
-    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#btnExport').click()]);
-    const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
-    assert.deepEqual(exported.items.map((item) => item.skuId), [first, second]);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#btnExportXlsx').click()]);
+    assert.match(download.suggestedFilename(), /^采集数据-\d+\.xlsx$/);
+    const [, ...exportedRows] = await readXlsxRows(await readFile(await download.path()));
+    assert.deepEqual(exportedRows.map((row) => row[3]), [first, second]);
 
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');

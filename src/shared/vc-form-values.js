@@ -40,8 +40,27 @@ const NUMBER_RULES = [
 // 不写进发布页、只在插件里记录的价格：协议价（上架表里填，发布成功后写进上架总表），格式按采购价
 const RECORD_RULES = [{ key: 'agreementPrice', label: '协议价', decimals: 4, min: 0.0001, max: 9999999 }];
 
-/** 数字字段的页面规则（小数位数、范围）：表格导入价格时按同一套规则校验 */
+/** 数字字段的页面规则（小数位数、范围），填写表单和读取表格时共用 */
 export const vcNumberRule = (key) => NUMBER_RULES.find((r) => r.key === key) ?? RECORD_RULES.find((r) => r.key === key) ?? null;
+
+const THOUSANDS_RE = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const NUMBER_RE = /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const FLOAT_NOISE_DIGITS = 8;
+
+/** 读取表格里的价格，支持货币符号、元和千分位逗号 */
+export function parseSheetPrice(key, raw) {
+  const { label, min, max, decimals } = vcNumberRule(key);
+  const rawText = String(raw ?? '');
+  const preview = rawText.length > 60 ? `${rawText.slice(0, 60)}…` : rawText;
+  const stripped = rawText.replace(/[¥￥元\s]/g, '');
+  const text = THOUSANDS_RE.test(stripped) ? stripped.replace(/,/g, '') : stripped;
+  if (!NUMBER_RE.test(text)) return { error: `${label}“${preview}”不是数字` };
+  // 消除表格公式的浮点误差，如 69.900000000000006
+  const value = Number(Number(text).toFixed(FLOAT_NOISE_DIGITS));
+  if (!(value >= min && value <= max)) return { error: `${label}“${preview}”超出范围（${min}~${max} 元）` };
+  if ((String(value).split('.')[1] ?? '').length > decimals) return { error: `${label}“${preview}”最多 ${decimals} 位小数` };
+  return { value };
+}
 
 const finite = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : undefined);
 

@@ -80,7 +80,7 @@ export function buildLocalPlan(item, { now = new Date(), raw = null } = {}) {
   const localImages = Object.fromEntries(
     Object.values(IMAGE_DIRS).map((dir) => [dir, images.filter((img) => img.dir === dir).map((img) => img.name)]),
   );
-  // 与“导出采集数据”格式一致，可以直接用“导入”按钮导回插件
+  // 商品信息.json 可以用任务面板的“导入”按钮导回插件
   const json = {
     app: 'jdmove',
     version: 1,

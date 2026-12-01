@@ -4,14 +4,12 @@ import { createTaskList } from './task-list.js';
 import { editItem } from './editor.js';
 import { editSettings } from './settings-dialog.js';
 import { createStorageController } from './storage-ui.js';
-import { openVcImportDialog } from './vc-import-dialog.js';
 import { openPublishReview } from './publish-review-dialog.js';
 import { createBatchFlow } from './batch-flow.js';
 import { createMasterController } from './master-ui.js';
 import { createPublishResult } from './publish-result.js';
 import { downloadBytes } from './download.js';
 import { rebaseEdits } from '../shared/vc-review.js';
-import { importEdit } from '../shared/vc-import.js';
 import { extractSkuIds, extractItemLinks, b2bItemUrls } from '../shared/url-utils.js';
 import { parseShopInput } from '../shared/shop-url.js';
 import { itemRepo, settingsRepo, throttleRepo, masterRepo } from '../lib/chrome-env.js';
@@ -44,8 +42,6 @@ const RESUME_HINTS = {
 };
 // 限流冷却横幅的刷新间隔：冷却结束后自动消失
 const COOLDOWN_REFRESH_MS = 60e3;
-// 表格导入后写进日志的问题行数（全部问题在导入弹窗里看）
-const IMPORT_LOG_PROBLEMS = 30;
 
 function appendLog(line) {
   logLines = [...logLines, `${new Date().toLocaleTimeString()} ${line}`].slice(-MAX_LOG);
@@ -93,7 +89,7 @@ function renderState() {
   const el = $('#runState');
   el.textContent = st.running ? `${MODE_LABELS[st.mode] ?? ''}中：${st.currentId ?? ''}${st.stopRequested ? '（正在停止）' : ''}` : '空闲';
   el.classList.toggle('busy', st.running);
-  for (const id of ['btnCollect', 'btnRecollect', 'btnPublish', 'btnDelete', 'btnSelectLinks', 'btnAdd', 'btnShop', 'btnUpload', 'btnSettings', 'btnImport', 'btnSaveLocal', 'btnStorage', 'btnVcImport']) {
+  for (const id of ['btnCollect', 'btnRecollect', 'btnPublish', 'btnDelete', 'btnSelectLinks', 'btnAdd', 'btnShop', 'btnUpload', 'btnSettings', 'btnImport', 'btnSaveLocal', 'btnStorage']) {
     $(`#${id}`).disabled = st.running;
   }
   $('#btnStorage').textContent = storage.label();
@@ -336,23 +332,6 @@ async function handleEdit(id) {
 }
 
 /**
- * 表格批量填写 VC 的市场价/京东价/采购价/采购员ERP/销售员ERP。模板列出任务列表里的商品（勾选了就只列勾选的），
- * 导入按商品链接对应，一次保存
- */
-async function handleVcImport() {
-  const tasks = visibleItems();
-  const chosen = tasks.filter((i) => selected.has(i.id));
-  const res = await openVcImportDialog({ items, templateItems: chosen.length ? chosen : tasks, onLog: appendLog });
-  if (!res) return;
-  const changed = await itemRepo.saveEditsMany(res.updates.map((u) => ({ id: u.id, edit: importEdit(u.values) })));
-  const notes = res.notes.length ? `；${res.notes.join('，')}` : '';
-  appendLog(`表格导入：已修改 ${changed.length} 个商品的市场价/京东价/采购价/ERP${notes}`);
-  res.problems.slice(0, IMPORT_LOG_PROBLEMS).forEach((p) => appendLog(`表格导入 第 ${p.row} 行：${p.text}`));
-  if (res.problems.length > IMPORT_LOG_PROBLEMS) appendLog(`表格导入：还有 ${res.problems.length - IMPORT_LOG_PROBLEMS} 行问题没写进日志，请重新打开导入弹窗选择这个表格查看`);
-  await reload();
-}
-
-/**
  * 「发布选中」：先打开发布前检查弹窗（按上架模板列出每个商品要填的内容，缺的可以补、可以选模板、可以表格批量填），
  * 保存弹窗里的修改后发布勾选的商品
  */
@@ -440,17 +419,6 @@ function handleListingTemplate() {
   appendLog(`已下载 ${LISTING_TEMPLATE_NAME}：在“上架表”里每行填一个商品（参考链接必填，协议价等选填），填好后点“上传表格”`);
 }
 
-function handleExport() {
-  const chosen = items.filter((i) => i.product && (selected.size === 0 || selected.has(i.id)));
-  if (!chosen.length) return appendLog('没有可导出的已采集条目');
-  const payload = { app: 'jdmove', version: 1, exportedAt: new Date().toISOString(), items: chosen.map(({ skuId, product, edits }) => ({ skuId, product, edits })) };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json' }));
-  const a = h('a', { href: url, download: `jdmove-${Date.now()}.json` });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  appendLog(`已导出 ${chosen.length} 条`);
-}
-
 function handleExportXlsx() {
   const chosen = visibleItems().filter((item) => selected.has(item.id));
   if (!chosen.length) return appendLog('请先在当前列表勾选要导出为表格的商品');
@@ -479,7 +447,6 @@ async function handleImport(file) {
 }
 
 function bind() {
-  $('#btnExport').addEventListener('click', handleExport);
   $('#btnExportXlsx').addEventListener('click', handleExportXlsx);
   $('#btnImport').addEventListener('click', () => $('#importFile').click());
   $('#importFile').addEventListener('change', (e) => {
@@ -512,7 +479,6 @@ function bind() {
     runner.collect(ids);
   });
   $('#btnRecollect').addEventListener('click', handleRecollectSelected);
-  $('#btnVcImport').addEventListener('click', handleVcImport);
   $('#btnStorage').addEventListener('click', () => storage.choose());
   $('#btnSaveLocal').addEventListener('click', async () => {
     // 勾选了就按勾选的保存（可重新保存）；没勾选时只保存还没存到本地的

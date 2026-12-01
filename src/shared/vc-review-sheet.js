@@ -1,9 +1,8 @@
 // 发布前检查表的读回（纯函数）：表格的生成见 review-workbook.js（按上架模板分附表，格子里是发布时会用的值）。
-// 每个工作表里的商品行 → 按商品的模板校验 → 写进编辑内容。规则和「表格导入价格/ERP」一致：按商品链接对应、
-// 空格子不修改、一行里有一个值不对整行不导入（写明哪张表第几行、为什么）；格子和发布时会用的值一样不算修改
-// （导出时写的是采集值，原样导回不会变成“手动填写”）。旧的单表格式、「表格导入价格/ERP」的表也能导
+// 每个工作表按商品链接匹配任务，再按商品的模板校验。空格子和原样上传的值保留当前编辑内容，
+// 一行里有一个值不对时，整行跳过并报告位置和原因。旧版单表和价格/ERP 表继续兼容。
 import { extractSkuIds } from './url-utils.js';
-import { normalizeHeader, parsePrice, skuFromCell } from './vc-import.js';
+import { parseSheetPrice } from './vc-form-values.js';
 import { VC_PRICE_LABELS } from './vc-plan.js';
 import { applyReviewValue, applyTemplateChoice, buildReview, currentChoice, reviewOwnValue, reviewTemplate, reviewValueError, REVIEW_FIELDS, templateChoices } from './vc-review.js';
 import { isExactQuantity, skuQuantityValue } from './sku-quantity.js';
@@ -17,10 +16,15 @@ const ATTR_HEADER_RE = /^\s*[*＊]?\s*(?:商品属性|sku属性|属性)\s*[:：]
 const HEADER_SCAN_ROWS = 10;
 const AUTO_WORDS = new Set(['自动', '自动匹配']);
 export const HEAD = { link: '商品链接', sku: 'SKU', sourceTitle: '源商品标题（核对用，不导入）', missing: '还缺（核对用，不导入）', template: '上架模板' };
-// 发布标题单独起名：「表格导入价格/ERP」那张表的“商品标题”列是源标题（仅供核对），不能当发布标题导入
+// 发布标题单独起名。旧表的“商品标题”列是供核对的源标题。
 const SHEET_LABELS = { title: '发布标题（留空=按源标题生成）' };
 export const sheetLabel = (f) => SHEET_LABELS[f.key] ?? f.label;
-// 和「表格导入价格/ERP」的表头通用：那张表填好的也能直接导进来
+const normalizeHeader = (s) =>
+  String(s ?? '')
+    .replace(/[（(【[][^）)】\]]*[）)】\]]/g, '')
+    .replace(/[\s*＊:：]/g, '')
+    .toLowerCase();
+
 const ALIASES = {
   link: ['商品链接', '链接', '样品链接', '样品商品链接', '源商品链接', '商品地址', '网址', 'url'],
   sku: ['sku', 'skuid', 'sku编号', '商品sku', '商品编号'],
@@ -86,6 +90,20 @@ function findReviewHeader(rows) {
 export const REVIEW_HEADER_MISSING = '没找到表头：表格里要有“商品链接”列（或 SKU 列）和至少一个要填写的列。可以先点“下载填写表格”，在那张表里填写';
 
 const cell = (cells, col) => (col == null ? '' : String(cells[col] ?? '').trim());
+
+/** SKU 列允许数字文本和完整的科学计数法，截短的科学计数法需要重新填写 */
+function skuFromCell(raw) {
+  const text = String(raw ?? '').replace(/\s/g, '');
+  if (/^\d{6,}$/.test(text)) return { id: text };
+  if (/^\d{6,}\.0+$/.test(text)) return { id: text.split('.')[0] };
+  const sci = text.match(/^(\d)(?:\.(\d+))?e\+?(\d+)$/i);
+  if (sci && (sci[2] ?? '').length === Number(sci[3])) return { id: `${sci[1]}${sci[2] ?? ''}` };
+  if (sci) {
+    return { error: `SKU“${raw}”被 Excel 显示成了科学计数法，后几位已经丢了：请填“商品链接”列，或把 SKU 列设成“文本”格式后重新填写` };
+  }
+  const preview = raw.length > 60 ? `${raw.slice(0, 60)}…` : raw;
+  return { error: `SKU“${preview}”不是商品编号` };
+}
 
 function rowSku(cells, columns) {
   const link = cell(cells, columns.link);
@@ -164,10 +182,10 @@ function templateChanged(catalog, match, text, choice) {
   return !(match.template?.categoryId === templateId && match.category?.categoryId === leafId);
 }
 
-/** 价格（可带 ¥、元、千分位）按「表格导入价格/ERP」的规则读；其他值按弹窗里的规则检查 */
+/** 价格支持表格里的货币格式，其他值按发布前检查弹窗的规则校验 */
 function readValue(key, raw, template) {
   if (key in VC_PRICE_LABELS) {
-    const res = parsePrice(key, raw);
+    const res = parseSheetPrice(key, raw);
     return res.error ? { error: res.error } : { value: String(res.value) };
   }
   const label = REVIEW_FIELDS.find((f) => f.key === key).label;

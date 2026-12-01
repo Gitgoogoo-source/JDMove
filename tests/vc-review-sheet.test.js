@@ -6,7 +6,6 @@ import { buildReview, reviewTemplate } from '../src/shared/vc-review.js';
 import { parseReviewSheet, planReviewImport, resolveTemplateCell, REVIEW_HEADER_MISSING } from '../src/shared/vc-review-sheet.js';
 import { reviewWorkbook } from '../src/shared/review-workbook.js';
 import { parseReviewBook } from '../src/shared/review-workbook-import.js';
-import { TEMPLATE_HEADER } from '../src/shared/vc-import.js';
 import { buildXlsx } from '../src/shared/xlsx-write.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
 import { mergeSettings } from '../src/shared/settings.js';
@@ -115,15 +114,33 @@ test('planReviewImport：以弹窗里正在改的内容为准；“自动”改�
   assert.match(plan.problems[0].text, /是否消字号商品“是”不是可选值/);
 });
 
-test('parseReviewSheet：没有表头时报错；「表格导入价格/ERP」的表也能导入，但“商品标题”（源标题）不当发布标题', () => {
+test('parseReviewSheet 兼容旧版价格/ERP 表，源标题仅供核对', () => {
   assert.equal(parseReviewSheet([['京东价'], ['9']]).error, REVIEW_HEADER_MISSING);
-  const rows = [TEMPLATE_HEADER, [link('100000000003'), '100000000003', '源标题', '29.9', '19.9', '12', 'a.b', 'a.b']];
+  const rows = [
+    ['商品链接', 'SKU', '商品标题（仅供核对，导入时不读）', '市场价（元）', '京东价（元）', '采购价（元）', '采购员ERP', '销售员ERP'],
+    [link('100000000003'), '100000000003', '源标题', '29.9', '19.9', '12', 'a.b', 'a.b'],
+  ];
   const sheet = parseReviewSheet(rows);
   assert.deepEqual(sheet.entries[0].values, { marketPrice: '29.9', jdPrice: '19.9', costPrice: '12', buyer: 'a.b', saler: 'a.b' });
   const plan = planReviewImport(sheet.entries, ctx());
   assert.deepEqual(plan.updates[0].edits.vc, { marketPrice: 29.9, jdPrice: 19.9, costPrice: 12, erpCode: 'a.b' });
   const mismatch = parseReviewSheet([['商品链接', 'SKU', '京东价'], [link('100000000003'), '100000000001', '9']]);
   assert.match(mismatch.errors[0].message, /不一致/);
+});
+
+test('parseReviewSheet：SKU 可用数字或完整的科学计数法，截短时报告错误', () => {
+  const sheet = parseReviewSheet([
+    ['SKU(核对用)', ' *京东价（元） ', '采购员 ERP'],
+    [' 100114866451 ', '9', 'a.b'],
+    ['100114866452.0', '9'],
+    ['1.00114866453E+11', '9'],
+    ['1.00115E+11', '9'],
+    ['abc', '9'],
+  ]);
+  assert.deepEqual(sheet.entries.map((row) => row.skuId), ['100114866451', '100114866452', '100114866453']);
+  assert.deepEqual(sheet.entries[0].values, { jdPrice: '9', buyer: 'a.b' });
+  assert.match(sheet.errors[0].message, /科学计数法/);
+  assert.match(sheet.errors[1].message, /不是商品编号/);
 });
 
 test('resolveTemplateCell：模板名、四级类目名、“三级 > 四级”、类目ID都认；乳霜纸优先是独立的三级类目', () => {

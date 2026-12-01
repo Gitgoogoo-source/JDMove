@@ -5,7 +5,7 @@ import { deflateRawSync } from 'node:zlib';
 import { buildZip, readZipEntries, unzipEntry, crc32 } from '../src/shared/zip.js';
 import { buildXlsx, columnName, escapeXml } from '../src/shared/xlsx-write.js';
 import { readXlsxRows, parseSheetRows, parseSharedStrings, columnIndex, decodeXmlText, firstSheetPath } from '../src/shared/xlsx-read.js';
-import { decodeTableText, parseDelimited, readTableFile } from '../src/shared/table-file.js';
+import { decodeTableText, parseDelimited, readTableBook } from '../src/shared/table-file.js';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -142,12 +142,9 @@ test('parseDelimited: 引号里的逗号/换行/双引号、CRLF、Tab 分隔自
   ]);
 });
 
-test('readTableFile: 按内容识别 xlsx / csv，拒绝 .xls 和空文件', async () => {
-  const xlsx = buildXlsx([{ name: 'S', rows: [['商品链接', '京东价'], ['x', 1]] }]);
-  assert.deepEqual(await readTableFile(xlsx), { rows: [['商品链接', '京东价'], ['x', '1']], format: 'xlsx' });
-  assert.deepEqual(await readTableFile(enc.encode('a,b\n1,2')), { rows: [['a', 'b'], ['1', '2']], format: 'csv' });
-  await assert.rejects(readTableFile(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0, 0])), /不支持 \.xls/);
-  await assert.rejects(readTableFile(new Uint8Array()), /空/);
+test('readTableBook 拒绝 .xls 和空文件', async () => {
+  await assert.rejects(readTableBook(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0, 0])), /不支持 \.xls/);
+  await assert.rejects(readTableBook(new Uint8Array()), /空/);
 });
 
 test('parseDelimited: 表头上面有说明行时，按前几行判断分隔符（不只看第一行）', () => {
@@ -161,6 +158,6 @@ test('超过 20000 行：有内容的行不悄悄丢掉而是报错；只有格�
   const styledOnly = `<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="1048576" s="3"><c r="A1048576" s="3"/></row></sheetData>`;
   assert.deepEqual(parseSheetRows(styledOnly), [['1']]);
   const csv = `${'a\n'.repeat(MAX_SHEET_ROWS)}b\n`;
-  await assert.rejects(readTableFile(enc.encode(csv)), /超过 20000 行/);
+  await assert.rejects(readTableBook(enc.encode(csv)), /超过 20000 行/);
   assert.equal(decodeXmlText('&#x110000;&#65;'), '&#x110000;A');
 });
