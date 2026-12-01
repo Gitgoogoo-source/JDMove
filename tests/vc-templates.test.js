@@ -83,6 +83,7 @@ test('上架模板的长宽高/毛重上限覆盖默认规则；商品属性结�
 });
 
 const PLAN_SETTINGS = mergeSettings({});
+const localImages = { transparentUrl: 'blob:local-transparent' };
 const paperProduct = (vc = {}, params = []) => ({
   title: '维达 厨房纸巾 2层',
   brand: { id: 17519, name: '维达（Vinda）' },
@@ -113,7 +114,7 @@ test('vcPreflight：按模板检查必填商品属性，打开页面前拦下；
   assert.match(blocker, /类别、功能/);
   assert.doesNotMatch(blocker, /类型/);
   const filled = { ...VC_EDITS, attrOverrides: { 类别: '干巾', 功能: '吸水' } };
-  assert.deepEqual(vcPreflight({ product: p, edits: filled, settings: PLAN_SETTINGS, template: tpl }).blockers, []);
+  assert.deepEqual(vcPreflight({ product: p, edits: filled, settings: PLAN_SETTINGS, template: tpl, localImages }).blockers, []);
   const plan = buildVcPublishPlan({ product: p, edits: VC_EDITS, settings: PLAN_SETTINGS, template: tpl, schema: { attrs: [] } });
   assert.ok(!plan.blockers.some((b) => b.startsWith('必填属性未匹配')));
 });
@@ -139,10 +140,10 @@ test('湿厕纸：采集参数或属性覆盖里有纸张尺寸时不再拦，�
   assert.match(missing.blockers.find((b) => b.startsWith('必填属性未匹配')), /纸张尺寸/);
 
   const collected = paperProduct({ cateIds: ['15901', '15902', '15913'], lengthMm: 300 }, [...params, { name: '纸张尺寸', value: '长200mm 宽140mm' }]);
-  assert.deepEqual(vcPreflight({ product: collected, edits: VC_EDITS, settings: PLAN_SETTINGS, template: tpl }).blockers, []);
+  assert.deepEqual(vcPreflight({ product: collected, edits: VC_EDITS, settings: PLAN_SETTINGS, template: tpl, localImages }).blockers, []);
 
   const own = { ...VC_EDITS, attrOverrides: { 纸张尺寸: '20×14cm' } };
-  assert.deepEqual(vcPreflight({ product: p, edits: own, settings: PLAN_SETTINGS, template: tpl }).blockers, []);
+  assert.deepEqual(vcPreflight({ product: p, edits: own, settings: PLAN_SETTINGS, template: tpl, localImages }).blockers, []);
   const plan = buildVcPublishPlan({ product: p, edits: own, settings: PLAN_SETTINGS, template: tpl, schema: { attrs: vcTemplateAttrs(tpl) } });
   assert.deepEqual(plan.props.values['322216'], [
     { name: '长', unit: 'mm', value: '200' },

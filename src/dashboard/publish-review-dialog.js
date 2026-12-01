@@ -4,7 +4,7 @@
 import { h, openDialog } from './dom.js';
 import { createReviewCard } from './review-card.js';
 import { loadVcCatalog } from '../lib/vc-templates.js';
-import { localPublishImageUrls } from '../lib/local-store.js';
+import { readPublishImageUrls } from '../lib/local-store.js';
 import { mapPool } from '../shared/async-pool.js';
 import { applyTemplateChoice, templateChoices } from '../shared/vc-review.js';
 import { planReviewImport } from '../shared/vc-review-sheet.js';
@@ -100,13 +100,7 @@ function bulkTemplate({ items, drafts, cards, catalog, onDone }) {
  *   publishIds：要发布的商品（点“只保存修改”时为空）
  */
 export async function openPublishReview({ items, settings, onLog, readLocalImages = async () => null }) {
-  const localImages = await mapPool(items, 4, async (item) => {
-    try {
-      return localPublishImageUrls(await readLocalImages(item));
-    } catch (e) {
-      return { mainImageUrls: [], error: e.message };
-    }
-  });
+  const localImages = await mapPool(items, 4, (item) => readPublishImageUrls(item, readLocalImages));
   try {
     return await showPublishReview({ items, settings, onLog, localImages });
   } finally {

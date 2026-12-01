@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeChrome } from './helpers/fake-chrome.js';
-import { publishVcItem } from '../src/lib/publisher-vc.js';
+import { publishVcItem as publishItem } from '../src/lib/publisher-vc.js';
 import { createQueueRunner } from '../src/lib/queue.js';
 import { mergeSettings } from '../src/shared/settings.js';
 import { CATEGORY_PAGE } from '../src/lib/category-search.js';
@@ -41,8 +41,14 @@ const vcItem = (edits = { vc: { ...PRICES, erpCode: 'xudezhi.6' } }) => ({
 const makers = {
   main: async (url, name) => ({ name, mime: 'image/jpeg', b64: 'AA==' }),
   detail: async () => [],
-  transparent: async (url, name) => ({ name, mime: 'image/png', b64: 'AA==' }),
+  localTransparent: async (url, name) => ({ name, mime: 'image/png', b64: 'AA==' }),
 };
+const localFiles = async (item) => ({
+  main: [new File(['square'], '01.jpg', { type: 'image/jpeg' })],
+  transparent: new File(['cutout'], '06.png', { type: 'image/png' }),
+  dir: `品牌/${item.skuId}/主图`,
+});
+const publishVcItem = (item, settings, log, deps) => publishItem(item, settings, log, { readLocalImages: localFiles, ...deps });
 
 /** VC 发布页桥接的假实现：每个方法默认成功，可按方法名覆盖 */
 function vcPage(overrides = {}) {
@@ -140,12 +146,11 @@ test('publishVcItem: 按本地主图顺序上传，单独上传已有透图，�
   const res = await publishVcItem(vcItem(), settings(), (line) => lines.push(line), {
     readLocalImages: async () => ({
       main: ['front', 'back'].map((text) => new Blob([text], { type: 'image/jpeg' })),
-      transparent: new Blob(['cutout'], { type: 'image/png' }),
+      transparent: new File(['cutout'], '06.png', { type: 'image/png' }),
       dir,
     }),
     imageMakers: {
       main: sendLocal('image/jpeg'),
-      transparent: () => assert.fail('不应重新生成透图'),
       localTransparent: sendLocal('image/png'),
     },
   });
@@ -165,6 +170,32 @@ test('publishVcItem: 本地主图目录为空时拦下，采集图不会补位',
   });
   assert.equal(res.status, 'need_action');
   assert.match(res.message, /本地主图目录没有可用/);
+  assert.ok(!fake.ops().includes('tabs.create'));
+});
+
+test('publishVcItem: 主图目录缺 PNG 透图时不打开发布页也不处理图像', async () => {
+  const page = vcPage();
+  const fake = installFakeChrome({ backend: page.backend });
+  const dir = '品牌/100114866451/主图';
+  const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, {
+    readLocalImages: async (item) => ({ ...await localFiles(item), transparent: null }),
+    imageMakers: {
+      main: () => assert.fail('缺透图时不处理主图'),
+      localTransparent: () => assert.fail('缺透图时不处理透图'),
+    },
+  });
+  assert.equal(res.status, 'need_action');
+  assert.ok(res.message.includes(dir));
+  assert.match(res.message, /透明底 PNG.*06\.png/);
+  assert.ok(!fake.ops().includes('tabs.create'));
+  assert.deepEqual(page.methods(), []);
+});
+
+test('publishVcItem: 没有存储位置时采集图不能满足透图检查', async () => {
+  const fake = installFakeChrome({ backend: vcPage().backend });
+  const res = await publishItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /主图.*透明底 PNG.*存储位置/);
   assert.ok(!fake.ops().includes('tabs.create'));
 });
 
@@ -390,15 +421,14 @@ test('publishVcItem: 规格抽屉没填好只记日志继续；SKU属性没填�
   assert.ok(!page.methods().includes('vcValidate'));
 });
 
-test('publishVcItem: 透图生成失败时提示手动上传', async () => {
+test('publishVcItem: 本地透图处理失败时提示更换文件，并在打开京麦前停止', async () => {
   const page = vcPage();
-  installFakeChrome({ backend: page.backend });
-  const broken = { ...makers, transparent: async () => { throw new Error('图片下载失败 403'); } };
-  const lines = [];
-  const res = await publishVcItem(vcItem(), settings(), (l) => lines.push(l), { imageMakers: broken });
+  const fake = installFakeChrome({ backend: page.backend });
+  const broken = { ...makers, localTransparent: async () => { throw new Error('压缩后仍超过 3MB'); } };
+  const res = await publishVcItem(vcItem(), settings(), () => {}, { imageMakers: broken });
   assert.equal(res.status, 'need_action');
-  assert.match(res.message, /透图/);
-  assert.ok(lines.some((l) => /透图生成失败：图片下载失败 403/.test(l)));
+  assert.match(res.message, /主图\/06\.png.*压缩后仍超过 3MB.*更换透明底 PNG/);
+  assert.ok(!fake.ops().includes('tabs.create'));
 });
 
 test('publishVcItem: 品牌未授权等原因被跳回京麦首页时，说明原因并关闭页面', async () => {
@@ -414,7 +444,9 @@ test('发布队列：旧设置里选的是 POP 店铺也走 VC 发布流程', as
   const page = vcPage();
   const fake = installFakeChrome({ backend: page.backend });
   Object.assign(fake.localStore, { items: [vcItem({ vc: PRICES })], settings: { publish: { platform: 'pop', action: 'none', reuploadDetailImages: false } } });
-  const runner = createQueueRunner({ onChange: () => {}, onLog: () => {} });
+  const runner = createQueueRunner({ onChange: () => {}, onLog: () => {}, readLocalImages: localFiles }, {
+    publish: (item, settings, log, deps) => publishItem(item, settings, log, { ...deps, imageMakers: makers }),
+  });
   await runner.publish(['100114866451']);
   assert.ok(page.methods().includes('vcStatus'), page.methods().join(','));
 });

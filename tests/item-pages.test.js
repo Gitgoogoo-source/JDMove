@@ -22,7 +22,7 @@ async function collect(name) {
 }
 
 const blockersOf = (product) =>
-  vcPreflight({ product: { ...product, detailImages: DETAIL }, edits: { vc: PRICES }, settings: mergeSettings({}) }).blockers;
+  vcPreflight({ product: { ...product, detailImages: DETAIL }, edits: { vc: PRICES }, settings: mergeSettings({}), localImages: { transparentUrl: 'blob:local-transparent' } }).blockers;
 
 const CASES = [
   {

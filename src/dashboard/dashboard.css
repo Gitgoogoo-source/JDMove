@@ -188,6 +188,7 @@ dialog.review { width: min(1240px, 96vw); }
 .rv-tpl-select { width: 100%; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 6px; }
 .rv-status { display: grid; gap: 2px; justify-items: start; }
 .rv-missing { color: #b3261e; }
+.rv-image-notice { margin: 0 12px 10px; overflow-wrap: anywhere; }
 .rv-checks { color: #8a4b00; }
 .rv-body { display: grid; gap: 10px; padding: 0 12px 12px; }
 .rv-section { padding: 8px 10px; }

@@ -12,7 +12,7 @@ import {
   sharedBrandCategoryCache,
 } from './vc-brand-category.js';
 import { startImagePrep } from './image-prep.js';
-import { localPublishImageUrls } from './local-store.js';
+import { readPublishImageUrls } from './local-store.js';
 import { createStopwatch } from '../shared/stopwatch.js';
 import { detectSaveThrottle, parseSaveResponse } from '../shared/publish-throttle.js';
 import {
@@ -96,7 +96,7 @@ async function fillFields(tabId, plan, log, timer) {
 }
 
 /** 方图（上传）→ 透图（上传 PNG）→ 图片信息识别（勾选刚传的第一张主图） */
-async function fillImages(tabId, log, { timer, images }) {
+async function fillImages(tabId, log, { timer, images, png, localImages }) {
   let mains;
   try {
     mains = await images.main;
@@ -109,12 +109,10 @@ async function fillImages(tabId, log, { timer, images }) {
   timer.lap('方图上传');
   if (!main?.ok) return stop('failed', `方图上传失败：${(main?.errors ?? []).join('；') || '页面没有返回结果'}`);
   log(`方图 ${main.count} 张`);
-  const png = await images.transparent;
-  if (!png) return stop('need_action', '透图处理失败（见日志），请在发布页手动上传 1 张透明底 PNG');
   const transparent = await callVcBackend(tabId, 'vcPutImages', { field: 'transparentImageList', images: [png] });
   timer.lap('透图上传');
-  if (!transparent?.ok) return stop('failed', `透图上传失败：${(transparent?.errors ?? []).join('；') || '页面没有返回结果'}`);
-  log(images.keepTransparency ? '透图：已上传本地透明 PNG' : '透图：由第一张主图自动去掉白底生成，请在页面上核对效果');
+  if (!transparent?.ok || transparent.count !== 1) return stop('failed', `透图上传失败：${(transparent?.errors ?? []).join('；') || '页面未回填一张透图'}`);
+  log(`已上传本地透图 ${localImages.dir}/${localImages.transparentName}`);
   const rec = await callVcBackend(tabId, 'vcPutImages', { field: 'aiRecImages', names: [mains[0].name] });
   timer.lap('图片信息识别');
   if (!rec?.ok) return stop('failed', `图片信息识别没有放上图片：${(rec?.errors ?? []).join('；') || '页面没有返回结果'}`);
@@ -562,7 +560,7 @@ async function templateFor(target, log, loadTemplate) {
 
 /**
  * 发布单个条目到 VC 自营店铺
- * @param {{imageMakers?: {main?: Function, detail?: Function, transparent?: Function, localTransparent?: Function}, readLocalImages?: (item: object) => Promise<object|null>,
+ * @param {{imageMakers?: {main?: Function, detail?: Function, localTransparent?: Function}, readLocalImages?: (item: object) => Promise<object|null>,
  *   landTimeoutMs?: number, applyRetryMs?: number,
  *   leafCache?: Map<string, object[]>, brandCategoryCache?: Map<string, object>,
  *   loadTemplate?: (cateList: string[]) => Promise<object|null>, loadCatalog?: () => Promise<{catalog: object}>,
@@ -593,12 +591,7 @@ export async function publishVcItem(
   if (!item.product) return { status: 'need_action', message: '尚未采集' };
   const picked = vcTarget({ product: item.product, edits: item.edits, settings });
   if (picked.error) return { status: 'need_action', message: picked.error };
-  let localImages;
-  try {
-    localImages = localPublishImageUrls(await readLocalImages(item));
-  } catch (e) {
-    return { status: 'need_action', message: `本地主图读取失败：${e.message}`, target: picked.target };
-  }
+  const localImages = await readPublishImageUrls(item, readLocalImages);
   try {
     return await publishWithImages(item, settings, log, {
       picked,
@@ -613,7 +606,7 @@ export async function publishVcItem(
       takenSkus,
     });
   } finally {
-    localImages?.release();
+    localImages?.release?.();
   }
 }
 
@@ -639,13 +632,20 @@ async function publishWithImages(
 
   const timer = createStopwatch();
   const { images: imagePlan } = buildVcPublishPlan({ product: item.product, edits: item.edits, settings, schema: { attrs: [] }, localImages });
-  if (localImages) log(`主图来源：${localImages.dir}（${imagePlan.mainImageUrls.length} 张）`);
+  log(`主图来源：${localImages.dir}（${imagePlan.mainImageUrls.length} 张）`);
   // 文件名带时间戳：按文件名在图片空间里勾选时不会选到以前传过的同名图片
   const sku = `vc_${item.skuId}_${Date.now() % 1e6}`;
   const images = startImagePrep(
     { sku, ...imagePlan, reuploadDetail: settings.publish.reuploadDetailImages },
     { log, timer, makers: imageMakers },
   );
+  let png;
+  try {
+    png = await images.transparent;
+  } catch (e) {
+    images.cancel();
+    return { status: 'need_action', message: `无法处理本地透图「${localImages.dir}/${localImages.transparentName}」。${e.message}。请更换透明底 PNG 后再发布。`, target };
+  }
   let tab;
   try {
     tab = await openWorkTab(buildVcPublishUrl(target));
@@ -654,7 +654,7 @@ async function publishWithImages(
     throw e;
   }
   timer.lap('打开页面');
-  const ctx = { timer, images, localImages, landTimeoutMs, applyRetryMs, template, takenSkus };
+  const ctx = { timer, images, png, localImages, landTimeoutMs, applyRetryMs, template, takenSkus };
   const first = await publishInVcTab(tab, item, settings, log, target, ctx);
   // 用记下的子类目打开后仍报不是末级类目：清掉记录，从源类目重新选
   if (first.notLeaf && known.changed) forgetLeaf(leafCache, target.cateList);

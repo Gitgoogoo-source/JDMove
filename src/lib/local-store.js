@@ -1,5 +1,5 @@
 // 把一个已采集的商品写到本地文件夹：<存储位置>/<品牌>/<SKU>/{主图,详情图,商品信息.*}
-import { buildLocalPlan, pickBrandDir, safeName, IMAGE_DIRS, IMAGE_EXTS, INFO_JSON } from '../shared/local-layout.js';
+import { buildLocalPlan, pickBrandDir, safeName, DEFAULT_TRANSPARENT_PNG, IMAGE_DIRS, IMAGE_EXTS, INFO_JSON } from '../shared/local-layout.js';
 import { brandKey, itemBrand } from '../shared/brand-folders.js';
 import { isTransparentPng } from './images.js';
 
@@ -137,7 +137,9 @@ async function locateItemFolder(root, item, brandNames) {
   return { brand: pickBrandDir(brandNames ?? await subDirNames(root), itemBrand(item)), sku: skuName };
 }
 
-/** 读取当前文件，发布与预览共用。返回 null 表示没有本地主图目录。 */
+const isTransparentName = (name) => /透图|透明|transparent/i.test(name);
+
+/** 读取当前文件。主图目录不存在时仍返回预计路径，供发布前检查显示。 */
 export async function readLocalPublishImages(root, item, { isTransparent = isTransparentPng } = {}) {
   const brandNames = await subDirNames(root);
   const target = await locateItemFolder(root, item, brandNames);
@@ -169,43 +171,45 @@ export async function readLocalPublishImages(root, item, { isTransparent = isTra
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
     const main = [];
-    const namedTransparents = [];
-    const numberedTransparents = [];
+    const cutouts = [];
     for (const { name, handle } of entries) {
       const file = await handle.getFile();
-      if (!file.size) throw new Error(`主图文件为空：${name}`);
-      const namedTransparent = /透图|透明|transparent/i.test(name);
-      const numberedTransparent = /^\d+\.png$/i.test(name);
-      if ((namedTransparent || numberedTransparent) && /\.png$/i.test(name) && await isTransparent(file)) {
-        (namedTransparent ? namedTransparents : numberedTransparents).push(file);
-      } else {
-        if (namedTransparent) throw new Error(`透图需要透明底 PNG：${name}`);
-        main.push(file);
-      }
+      if (!file.size) continue;
+      if (/\.png$/i.test(name) && await isTransparent(file)) cutouts.push(file);
+      else if (!isTransparentName(name)) main.push(file);
     }
-    if (namedTransparents.length > 1 || (!namedTransparents.length && numberedTransparents.length > 1)) {
-      throw new Error('主图目录中有多张透图，请只保留一张');
-    }
-    const transparent = namedTransparents[0] ?? numberedTransparents[0] ?? null;
+    const transparent = cutouts.find((file) => file.name.toLowerCase() === DEFAULT_TRANSPARENT_PNG)
+      ?? cutouts.find((file) => isTransparentName(file.name))
+      ?? cutouts[0]
+      ?? null;
     return { main, transparent, dir: `${brand}/${target.sku}/${IMAGE_DIRS.main}` };
   }
-  return null;
+  return { main: null, transparent: null, dir: `${target.brand}/${target.sku}/${IMAGE_DIRS.main}` };
 }
 
 /** 本地 URL 只在当前预览或发布期间有效。 */
-export function localPublishImageUrls(files) {
+function localPublishImageUrls(files) {
   if (!files) return null;
-  const mainImageUrls = files.main.map((file) => URL.createObjectURL(file));
+  const mainImageUrls = files.main?.map((file) => URL.createObjectURL(file)) ?? null;
   const transparentUrl = files.transparent ? URL.createObjectURL(files.transparent) : null;
   return {
     mainImageUrls,
     transparentUrl,
+    transparentName: files.transparent?.name,
     dir: files.dir,
     release() {
-      mainImageUrls.forEach((url) => URL.revokeObjectURL(url));
+      mainImageUrls?.forEach((url) => URL.revokeObjectURL(url));
       if (transparentUrl) URL.revokeObjectURL(transparentUrl);
     },
   };
+}
+
+export async function readPublishImageUrls(item, readLocalImages) {
+  try {
+    return localPublishImageUrls(await readLocalImages(item));
+  } catch (e) {
+    return { error: e.message };
+  }
 }
 
 /**

@@ -45,6 +45,7 @@ const product = () => ({
 
 const PRICES = { marketPrice: 89.9, jdPrice: 69.9, costPrice: 50 };
 const settings = (patch = {}) => mergeSettings({ attrDefaultsText: '', ...patch });
+const localImages = { transparentUrl: 'blob:local-transparent' };
 
 const opt = (label, value) => ({ label, value });
 // 常规抽纸[31403] 的商品属性（走查时页面上的 4 个）
@@ -119,7 +120,7 @@ test('vcPreflight: 5 个手动字段里的 3 个价格没填时，打开发布�
 test('vcPreflight: 京东价高于市场价时拦下；价格齐全且合理时没有缺项', () => {
   const high = vcPreflight({ product: product(), edits: { vc: { ...PRICES, jdPrice: 99 } }, settings: settings() });
   assert.ok(high.blockers.some((b) => /京东价.*市场价/.test(b)));
-  assert.deepEqual(vcPreflight({ product: product(), edits: { vc: PRICES }, settings: settings() }).blockers, []);
+  assert.deepEqual(vcPreflight({ product: product(), edits: { vc: PRICES }, settings: settings(), localImages }).blockers, []);
 });
 
 test('vcPreflight: 旧数据缺型号/长宽高/毛重时提示重新采集或在编辑中填写', () => {
@@ -128,7 +129,7 @@ test('vcPreflight: 旧数据缺型号/长宽高/毛重时提示重新采集或�
   assert.ok(blockers.some((b) => /型号/.test(b)));
   assert.ok(!blockers.some((b) => /长宽高|毛重/.test(b)), blockers.join('\n'));
   const filled = { vc: { ...PRICES, model: 'M1', lengthMm: 1, widthMm: 2, heightMm: 3, weightKg: 0.5 } };
-  assert.deepEqual(vcPreflight({ product: old, edits: filled, settings: settings() }).blockers, []);
+  assert.deepEqual(vcPreflight({ product: old, edits: filled, settings: settings(), localImages }).blockers, []);
 });
 
 // POP 商品（2026-11 维达官方旗舰店 30235277278）：主数据没有型号、长宽高是 0，只有货号和毛重
@@ -169,7 +170,7 @@ test('buildVcPublishPlan: 源商品有长宽高/毛重时不用默认值', () =>
 
 test('buildVcPublishPlan: 型号用货号时提醒核对', () => {
   const edits = { vc: { ...PRICES, lengthMm: 408, widthMm: 310, heightMm: 280 } };
-  const plan = buildVcPublishPlan({ product: popProduct(), edits, settings: settings(), schema: SCHEMA });
+  const plan = buildVcPublishPlan({ product: popProduct(), edits, settings: settings(), schema: SCHEMA, localImages });
   assert.deepEqual(plan.blockers, []);
   assert.equal(plan.model, 'V2182-A');
   assert.ok(plan.warnings.some((w) => /型号.*货号.*V2182-A/.test(w)), plan.warnings.join('\n'));
@@ -179,7 +180,7 @@ test('buildVcPublishPlan: 型号用货号时提醒核对', () => {
 });
 
 test('buildVcPublishPlan: 样本商品生成完整计划', () => {
-  const plan = buildVcPublishPlan({ product: product(), edits: { vc: { ...PRICES, erpCode: 'xudezhi.6' } }, settings: settings(), schema: SCHEMA });
+  const plan = buildVcPublishPlan({ product: product(), edits: { vc: { ...PRICES, erpCode: 'xudezhi.6' } }, settings: settings(), schema: SCHEMA, localImages });
   assert.deepEqual(plan.blockers, []);
   assert.equal(plan.title, '抽纸 棉韧3层100抽*36包S码 亲肤无刺激纸巾 AB混发');
   assert.equal(plan.model, 'V2833-D');
@@ -199,12 +200,19 @@ test('buildVcPublishPlan: 样本商品生成完整计划', () => {
   });
   assert.deepEqual(plan.props.values, { 132416: '704205', 164370: 'c1', 164372: 't2' });
   assert.equal(plan.images.mainImageUrls.length, 2);
-  assert.equal(plan.images.transparentUrl, plan.images.mainImageUrls[0]);
+  assert.equal(plan.images.transparentUrl, localImages.transparentUrl);
   assert.equal(plan.images.aiRecUrl, plan.images.mainImageUrls[0]);
   assert.equal(plan.sku.upc, '6901236326411');
   assert.equal(plan.sku.spec.desc, '王牌囤货装');
   assert.deepEqual(plan.skuAttrUnits, { 层: '3', 抽: '100', 包: '36' });
   assert.equal(plan.skuAttrValues['纸张尺寸'], '长195mm 宽133mm');
+});
+
+test('buildVcPublishPlan: 采集的首图没有本地透图时不能作为透图', () => {
+  const plan = buildVcPublishPlan({ product: product(), edits: { vc: PRICES }, settings: settings(), schema: SCHEMA });
+  assert.equal(plan.images.transparentUrl, null);
+  assert.ok(plan.images.aiRecUrl);
+  assert.match(plan.blockers.join('\n'), /主图.*透明底 PNG.*06\.png/);
 });
 
 test('buildVcPublishPlan: SKU 商品名称 = 标题 + 标题里没有的规格内容，不超过 60 字符', () => {
@@ -234,7 +242,7 @@ test('buildVcPublishPlan: 采购员和销售员 ERP 可以不同；只填一个�
 
 test('buildVcPublishPlan: VC 不使用默认 UPC；没有条形码时只提醒（入仓需要）', () => {
   const noUpc = { ...product(), upc: '' };
-  const plan = buildVcPublishPlan({ product: noUpc, edits: { vc: PRICES }, settings: settings(), schema: SCHEMA });
+  const plan = buildVcPublishPlan({ product: noUpc, edits: { vc: PRICES }, settings: settings(), schema: SCHEMA, localImages });
   assert.equal(plan.sku.upc, '');
   assert.deepEqual(plan.blockers, []);
   assert.ok(plan.warnings.some((w) => /条形码/.test(w)));
@@ -269,7 +277,7 @@ test('洗洁精的保质期由 SKU 抽屉检查，只有采集到通用单件时
   const template = JSON.parse(readFileSync(new URL('../templates/vc/15930.json', import.meta.url)));
   const p = { ...product(), params: [{ name: '包装规格', value: '1件' }, { name: '单件净含量', value: '500mL' }] };
   const shelf = { ...template.skuProps.find((attr) => attr.title === '保质期'), kind: 'numbers' };
-  const input = { product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [shelf] }, template };
+  const input = { product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [shelf] }, template, localImages };
   const plan = buildVcPublishPlan(input);
   assert.deepEqual(plan.blockers, []);
   assert.equal(plan.useRecognizedPack, true);

@@ -77,6 +77,80 @@ test('任务面板正常渲染', async () => {
   assert.deepEqual(problems, []);
 });
 
+test('发布前检查按 PNG 实际透明度判断，只允许有本地透图的 SKU 勾选发布', async () => {
+  const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
+  const fixtureDir = `publish-png-${Date.now()}`;
+  const dialog = page.locator('dialog.review[open]');
+  try {
+    const imageChecks = await page.evaluate(async (fixtureDir) => {
+      const { openPublishReview } = await import('/src/dashboard/publish-review-dialog.js');
+      const { readLocalPublishImages } = await import('/src/lib/local-store.js');
+      const { isTransparentPng, makeLocalTransparentImage } = await import('/src/lib/images.js');
+      const { mergeSettings } = await import('/src/shared/settings.js');
+      const fs = await navigator.storage.getDirectory();
+      const root = await fs.getDirectoryHandle(fixtureDir, { create: true });
+      const brand = await root.getDirectoryHandle('测试品牌', { create: true });
+      const canvas = new OffscreenCanvas(512, 512);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, 512, 512);
+      const white = await canvas.convertToBlob({ type: 'image/png' });
+      const jpeg = await canvas.convertToBlob({ type: 'image/jpeg' });
+      ctx.clearRect(0, 0, 512, 512);
+      const empty = await canvas.convertToBlob({ type: 'image/png' });
+      ctx.fillStyle = '#e63271';
+      ctx.fillRect(100, 100, 300, 300);
+      const cutout = await canvas.convertToBlob({ type: 'image/png' });
+      const corrupt = new Blob([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10)], { type: 'image/png' });
+      const checks = await Promise.all([jpeg, white, empty, corrupt, cutout].map(isTransparentPng));
+      const put = async (dir, name, data) => {
+        const file = await dir.getFileHandle(name, { create: true });
+        const writer = await file.createWritable();
+        await writer.write(data);
+        await writer.close();
+      };
+      const items = [];
+      for (const [id, png] of [['100000000001', white], ['100000000002', cutout]]) {
+        const sku = await brand.getDirectoryHandle(id, { create: true });
+        const main = await sku.getDirectoryHandle('主图', { create: true });
+        await put(main, '01.jpg', jpeg);
+        await put(main, '06.png', png);
+        items.push({
+          id, skuId: id,
+          edits: { vc: { marketPrice: 30, jdPrice: 20, costPrice: 10 } },
+          product: {
+            title: `商品 ${id}`,
+            brand: { name: brand.name, id: 1 },
+            detailImages: ['https://example.test/detail.jpg'],
+            vc: { cateIds: ['1', '2', '3'], brandId: 1, model: 'X1', lengthMm: 100, widthMm: 100, heightMm: 100, weightKg: 1 },
+          },
+        });
+      }
+      const url = URL.createObjectURL(cutout);
+      try {
+        const prepared = await makeLocalTransparentImage(url, 'upload.png');
+        const original = new Uint8Array(await cutout.arrayBuffer());
+        const unchanged = atob(prepared.b64) === String.fromCharCode(...original);
+        void openPublishReview({ items, settings: mergeSettings({}), onLog: () => {}, readLocalImages: (item) => readLocalPublishImages(root, item) });
+        return { checks, unchanged, mime: prepared.mime };
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }, fixtureDir);
+    assert.deepEqual(imageChecks, { checks: [false, false, false, false, true], unchanged: true, mime: 'image/png' });
+    await dialog.waitFor();
+    const [missing, ready] = await dialog.locator('.rv-card').all();
+    assert.equal(await missing.getByRole('checkbox').isDisabled(), true);
+    assert.match(await missing.locator('.rv-image-notice').textContent(), /测试品牌\/100000000001\/主图.*06\.png/);
+    assert.equal(await ready.getByRole('checkbox').isChecked(), true);
+    assert.equal(await dialog.getByRole('button', { name: '保存并发布勾选的 1 个' }).isEnabled(), true);
+    assert.deepEqual(problems, []);
+  } finally {
+    if (await dialog.isVisible()) await dialog.getByRole('button', { name: '取消' }).click();
+    await page.evaluate(async (fixtureDir) => (await navigator.storage.getDirectory()).removeEntry(fixtureDir, { recursive: true }), fixtureDir);
+  }
+});
+
 test('添加链接后自动勾选本次提交的商品', async () => {
   const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
   const skuPrefix = Date.now();

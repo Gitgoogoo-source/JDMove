@@ -128,7 +128,9 @@ function render() {
     onRetry: async (id) => {
       const item = items.find((i) => i.id === id);
       if (!item?.product) return runner.collect([id]);
-      if (confirmPublishDuringCooldown() && await ensurePublishStorage()) return runner.publish([id]);
+      if (!confirmPublishDuringCooldown()) return;
+      await storage.ensureAccess();
+      return runner.publish([id]);
     },
     onRecollect: handleRecollect,
   });
@@ -350,12 +352,6 @@ async function handleVcImport() {
   await reload();
 }
 
-async function ensurePublishStorage() {
-  if (!storage.isSet() || await storage.ensureAccess()) return true;
-  appendLog('请点击“存储位置”授权后再发布，以便读取本地主图');
-  return false;
-}
-
 /**
  * 「发布选中」：先打开发布前检查弹窗（按上架模板列出每个商品要填的内容，缺的可以补、可以选模板、可以表格批量填），
  * 保存弹窗里的修改后发布勾选的商品
@@ -363,7 +359,8 @@ async function ensurePublishStorage() {
 async function handlePublishSelected() {
   const ids = targetIds((i) => i.product && ['collected', 'failed', 'need_action'].includes(i.status));
   if (!ids.length) return appendLog('没有可发布的条目（需先采集；发布成功的商品已写进上架总表并移出任务列表）');
-  if (!confirmPublishDuringCooldown() || !(await ensurePublishStorage())) return;
+  if (!confirmPublishDuringCooldown()) return;
+  await storage.ensureAccess();
   let res;
   try {
     res = await openPublishReview({

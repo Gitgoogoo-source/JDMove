@@ -289,6 +289,7 @@ test('100262527191 切到 31404 和 52259：自动补齐 是否印花、将 3140
     vc: { marketPrice: 59.9, jdPrice: 49.9, costPrice: 35 },
     attrOverrides: { 纸张尺寸: '130mm×190mm', 层数: '4层及以上' },
   };
+  const localImages = { transparentUrl: 'blob:local-transparent' };
   for (const tpl of [t31404, t52259]) {
     const plan = buildVcPublishPlan({
       product: prod,
@@ -296,12 +297,13 @@ test('100262527191 切到 31404 和 52259：自动补齐 是否印花、将 3140
       settings: DEFAULT_SETTINGS,
       schema: { attrs: vcTemplateAttrs(tpl) },
       template: tpl,
+      localImages,
     });
     assert.deepEqual(plan.blockers, []);
     assert.equal(plan.skuAttrValues['是否印花'], '无印花');
     assert.equal(plan.skuQuantityFields.select['层数'], '4层');
     assert.equal(plan.skuQuantityFields.select['包装形式'], '提装');
-    const rev = buildReview({ product: prod, edits, settings: DEFAULT_SETTINGS, template: tpl });
+    const rev = buildReview({ product: prod, edits, settings: DEFAULT_SETTINGS, template: tpl, localImages });
     assert.deepEqual(rev.problems, [], `${tpl.publishCategoryId} 下必填项应全部齐备`);
     assert.equal(rev.ready, true);
   }

@@ -7,7 +7,7 @@ import {
   applyReviewValue,
   applyTemplateChoice,
   autoTemplate,
-  buildReview,
+  buildReview as reviewItem,
   currentChoice,
   issueLabels,
   issueText,
@@ -28,6 +28,8 @@ const index = read('index.json');
 const catalog = { entries: index.templates, byId: new Map(index.templates.map((e) => [e.categoryId, read(e.file)])) };
 const settings = mergeSettings({});
 const IMG = 'https://img14.360buyimg.com/a.jpg';
+const localImages = { transparentUrl: 'blob:local-transparent', transparentName: '06.png' };
+const buildReview = (input) => reviewItem({ localImages, ...input });
 
 /** 维达常规抽纸：源商品类目是四级类目 31403，参数里有层数、印花、包装形式，规格里有抽数和包数 */
 const tissue = (vc = {}, params = []) => ({
@@ -145,9 +147,21 @@ test('buildReview：齐全的商品打开发布页前的检查也通过；缺采
   assert.equal(ready.ready, true);
   assert.equal(sku(ready, '纸张尺寸').value, '195 × 133');
   assert.equal(sku(ready, '纸张尺寸').from, '手动填写');
-  assert.deepEqual(vcPreflight({ product, edits, settings, template }).blockers, []);
+  assert.deepEqual(vcPreflight({ product, edits, settings, template, localImages }).blockers, []);
   assert.equal(field(ready, 'title').from, '按源标题生成');
   assert.equal(field(ready, 'title').value, '抽纸 3层100抽*36包');
+});
+
+test('buildReview：缺本地 PNG 透图时明示目录，补图后恢复齐全', () => {
+  const product = tissue();
+  const images = { dir: '维达（Vinda）/100012345678/主图', mainImageUrls: ['blob:local-main'] };
+  const review = buildReview({ product, edits: PRICES, settings, localImages: images });
+  assert.equal(review.ready, false);
+  assert.deepEqual(review.problems, ['PNG 透图']);
+  assert.match(issueText(review.issues), /100012345678\/主图.*透明底 PNG.*06\.png/);
+  const fixed = buildReview({ product, edits: PRICES, settings, localImages: { ...images, ...localImages } });
+  assert.equal(fixed.ready, true);
+  assert.equal(fixed.images.transparentName, '06.png');
 });
 
 test('buildReview：源商品的长宽高超出本类目范围时标红并要求填写；占位值按默认值填写并提醒核对', () => {

@@ -36,11 +36,12 @@ const BARE = item('100000000002', []);
 const WIPES = item('100000000003', ['15901', '15902', '15911'], { vc: { marketPrice: 39, jdPrice: 29, costPrice: 20 }, attrOverrides: READY_ATTRS });
 const HANGING = item('100000000004', ['15901', '15902', '15908', '44478'], {}, { weightKg: 1 });
 const ITEMS = [TISSUE, BARE, WIPES, HANGING];
+const PNG = { transparentUrl: 'blob:local-transparent', transparentName: '06.png' };
 
 const rowsOf = (items) =>
   items.map((it) => {
     const match = reviewTemplate({ product: it.product, edits: it.edits, settings, catalog });
-    return { item: it, edits: it.edits, match, review: buildReview({ product: it.product, edits: it.edits, settings, template: match.template }) };
+    return { item: it, edits: it.edits, match, review: buildReview({ product: it.product, edits: it.edits, settings, template: match.template, localImages: PNG }) };
   });
 const sheetNamed = (sheets, name) => sheets.find((s) => s.name === name);
 const cellOf = (sheet, r, header) => sheet.rows[r][sheet.rows[0].indexOf(header)];
@@ -164,10 +165,21 @@ test('导出 → Excel → 上传：认出是发布前检查表；没改的格�
     ],
   );
   const drafts = new Map(plan.updates.map((u) => [u.id, u.edits]));
-  const pub = publishPlan({ ids: plan.matched, items: ITEMS, drafts, catalog, settings });
+  const pub = publishPlan({ ids: plan.matched, items: ITEMS, drafts, catalog, settings, localImages: new Map([[WIPES.id, PNG]]) });
   assert.deepEqual(pub.ready, [WIPES.id]);
   assert.deepEqual(pub.incomplete.map((x) => x.id), [TISSUE.id, BARE.id]);
   assert.ok(pub.incomplete[1].problems.includes('香型'), '换成湿巾模板后按湿巾检查');
+});
+
+test('publishPlan：缺透图的 SKU 留在待补列表，并列出该 SKU 的本地目录', () => {
+  const missing = { ...WIPES, id: '100000000005', skuId: '100000000005' };
+  const dir = `品牌/${missing.skuId}/主图`;
+  const localImages = new Map([[WIPES.id, PNG], [missing.id, { dir }]]);
+  const pub = publishPlan({ ids: [WIPES.id, missing.id], items: [WIPES, missing], drafts: new Map(), catalog, settings, localImages });
+  assert.deepEqual(pub.ready, [WIPES.id]);
+  assert.equal(pub.incomplete[0].id, missing.id);
+  assert.ok(pub.incomplete[0].reason.includes(dir));
+  assert.match(pub.incomplete[0].reason, /PNG.*06\.png/);
 });
 
 test('上传：不合规的值写明哪张表第几行；导出时就填不上的值原样上传不报错', async () => {
@@ -232,7 +244,7 @@ test('表格里换了上架模板的商品这一轮不发布（即使按新模�
   const plan = planReviewImport(book.entries, ctx);
   assert.deepEqual(plan.updates[0].changes, ['上架模板']);
   const drafts = new Map(plan.updates.map((u) => [u.id, u.edits]));
-  const ready = publishPlan({ ids: plan.matched, items: [bare], drafts, catalog, settings });
+  const ready = publishPlan({ ids: plan.matched, items: [bare], drafts, catalog, settings, localImages: new Map([[bare.id, PNG]]) });
   assert.deepEqual(ready.ready, [bare.id], '不拦的话按新模板是齐全的');
   const held = publishPlan({ ids: plan.matched, items: [bare], drafts, catalog, settings, held: templateChangedIds(plan.updates) });
   assert.deepEqual(held.ready, []);
@@ -241,7 +253,7 @@ test('表格里换了上架模板的商品这一轮不发布（即使按新模�
 
 test('publishPlan：填错的值（京东价高于市场价）写明原因，不说“缺”', () => {
   const wrong = { ...WIPES, edits: { ...WIPES.edits, vc: { marketPrice: 39, jdPrice: 99, costPrice: 20 } } };
-  const pub = publishPlan({ ids: [wrong.id], items: [wrong], drafts: new Map(), catalog, settings });
+  const pub = publishPlan({ ids: [wrong.id], items: [wrong], drafts: new Map(), catalog, settings, localImages: new Map([[wrong.id, PNG]]) });
   assert.equal(pub.ready.length, 0);
   assert.equal(pub.incomplete[0].reason, '京东价(元)：京东价不能高于市场价');
   assert.deepEqual(pub.incomplete[0].problems, ['京东价(元)']);

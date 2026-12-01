@@ -234,8 +234,9 @@ function imagesOf(plan, product, localImages) {
   const main = plan.images.mainImageUrls;
   return {
     main,
-    transparent: plan.images.transparentUrl ?? '',
-    ...(localImages && { local: true, dir: localImages.dir, error: localImages.error, keepTransparency: plan.images.keepTransparency }),
+    local: plan.images.local,
+    transparentName: localImages?.transparentName ?? '',
+    transparentProblem: plan.images.transparentProblem,
     detailCount: plan.images.detailImageUrls.length,
     problems: [...(main.length ? [] : ['主图']), ...(product?.detailImages?.length ? [] : ['详情图'])],
   };
@@ -245,7 +246,7 @@ function imagesOf(plan, product, localImages) {
 
 /**
  * @typedef {{fields: ReviewField[], props: import('./vc-review-attrs.js').ReviewAttr[], skuAttrs: import('./vc-review-attrs.js').ReviewAttr[],
- *   skuAttrsOn: boolean, images: {main: string[], transparent: string, detailCount: number, problems: string[]},
+ *   skuAttrsOn: boolean, images: {main: string[], local: boolean, transparentName: string, transparentProblem: string, detailCount: number, problems: string[]},
  *   blockers: string[], warnings: string[], problems: string[], issues: ReviewIssue[], checks: number, ready: boolean}} Review
  *   blockers：打开发布页前会被拦下的原因（发布流程的原文）；problems：缺项/错项的名字；issues：同样的项，填错的带原因（note）；checks：需要核对的项数；
  *   ready：齐全，可以发布
@@ -276,6 +277,7 @@ export function buildReview({ product, edits = {}, settings, template = null, lo
     ...props.filter(attrProblem).map((a) => issueOf(a.title, a)),
     ...skuProblems.map((a) => issueOf(a.title, a)),
     ...images.problems.map((name) => ({ name, note: '' })),
+    ...(images.transparentProblem ? [{ name: 'PNG 透图', note: images.transparentProblem }] : []),
   ]);
   const problems = issues.map((i) => i.name);
   const blockers = [...(target.error ? [target.error] : []), ...plan.blockers];

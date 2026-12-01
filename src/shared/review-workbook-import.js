@@ -82,12 +82,12 @@ export function parseReviewBook(sheets) {
 
 /**
  * 导入后发布哪些：表格里导入了的商品，按导入后的编辑内容检查（和发布前检查弹窗同一套规则），齐全的发布
- * @param {{ids: string[], items: object[], drafts: Map<string, object>, catalog: object, settings: object, held?: Map<string, string>}} input
+ * @param {{ids: string[], items: object[], drafts: Map<string, object>, catalog: object, settings: object, localImages?: Map<string, object|null>, held?: Map<string, string>}} input
  *   ids：表格里导入了的商品；drafts：导入后的编辑内容（没有修改的商品用它自己的）；held：这一轮不发布的商品和原因（如换了模板）
  * @returns {{ready: string[], incomplete: {id: string, title: string, problems: string[], reason: string}[], skipped: {id: string, reason: string}[]}}
  *   incomplete.reason：这次不发布的原因（缺什么、哪里填错了，或换了模板）
  */
-export function publishPlan({ ids, items, drafts, catalog, settings, held = new Map() }) {
+export function publishPlan({ ids, items, drafts, catalog, settings, localImages = new Map(), held = new Map() }) {
   const byId = new Map(items.map((i) => [i.id, i]));
   const out = { ready: [], incomplete: [], skipped: [] };
   for (const id of new Set(ids)) {
@@ -99,7 +99,7 @@ export function publishPlan({ ids, items, drafts, catalog, settings, held = new 
     else {
       const edits = drafts.get(id) ?? item.edits ?? {};
       const { template } = reviewTemplate({ product: item.product, edits, settings, catalog });
-      const review = buildReview({ product: item.product, edits, settings, template });
+      const review = buildReview({ product: item.product, edits, settings, template, localImages: localImages.get(id) });
       if (review.ready) out.ready.push(id);
       else {
         // 缺的说“缺 X”，填错的写明原因；只有打开发布页前的拦截原因时用原文（本身就是完整的句子）

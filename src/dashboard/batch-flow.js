@@ -14,7 +14,9 @@ import { batchesToExport, batchProgress, idsToCollect, newBatch } from '../share
 import { isB2bItemUrl } from '../shared/url-utils.js';
 import { buildXlsx } from '../shared/xlsx-write.js';
 import { PUBLISH_ACTIONS } from '../shared/settings.js';
+import { mapPool } from '../shared/async-pool.js';
 import { batchRepo, itemRepo, settingsRepo } from '../lib/chrome-env.js';
+import { readPublishImageUrls } from '../lib/local-store.js';
 import { loadVcCatalog } from '../lib/vc-templates.js';
 
 const REVIEW_DIR = '发布前检查';
@@ -40,17 +42,28 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
     [batches, published] = await Promise.all([batchRepo.list(), itemRepo.publishedSkus()]);
   };
 
+  async function withLocalImages(items, inspect) {
+    const entries = await mapPool(items, 4, async (item) => [item.id, await readPublishImageUrls(item, storage.readPublishImages)]);
+    const images = new Map(entries);
+    try {
+      return inspect(images);
+    } finally {
+      for (const image of images.values()) image?.release?.();
+    }
+  }
+
   /** 商品 → 发布前检查表的一行（编辑内容可以用导入后、还没保存的） */
-  function reviewRows(ids, items, catalog, settings, drafts = new Map()) {
+  async function reviewRows(ids, items, catalog, settings, drafts = new Map()) {
     const byId = new Map(items.map((i) => [i.id, i]));
-    return ids
+    const targets = [...new Set(ids)]
       .map((id) => byId.get(id))
-      .filter((i) => i?.product)
-      .map((item) => {
-        const edits = drafts.get(item.id) ?? item.edits ?? {};
-        const match = reviewTemplate({ product: item.product, edits, settings, catalog });
-        return { item, edits, match, review: buildReview({ product: item.product, edits, settings, template: match.template }) };
-      });
+      .filter((i) => i?.product);
+    return withLocalImages(targets, (images) => targets.map((item) => {
+      const edits = drafts.get(item.id) ?? item.edits ?? {};
+      const match = reviewTemplate({ product: item.product, edits, settings, catalog });
+      const review = buildReview({ product: item.product, edits, settings, template: match.template, localImages: images.get(item.id) });
+      return { item, edits, match, review };
+    }));
   }
 
   /** 下载，并在有存储位置权限时另存一份；返回另存的路径 */
@@ -85,7 +98,7 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
       if (auto && (!latest || latest.exportedAt || latest.dismissed)) return;
       const [{ catalog, errors }, items, settings] = await Promise.all([loadVcCatalog(), itemRepo.findAll(), settingsRepo.get()]);
       errors.forEach(onLog);
-      const rows = reviewRows(batch.skuIds, items, catalog, settings);
+      const rows = await reviewRows(batch.skuIds, items, catalog, settings);
       const now = new Date();
       const name = reviewFileName(batch, now);
       const saved = await deliver(reviewWorkbook({ rows, catalog, items, batch, now }), name);
@@ -104,7 +117,7 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
   async function exportReviewFor(ids, label) {
     const [{ catalog, errors }, items, settings] = await Promise.all([loadVcCatalog(), itemRepo.findAll(), settingsRepo.get()]);
     errors.forEach(onLog);
-    const rows = reviewRows(ids, items, catalog, settings);
+    const rows = await reviewRows(ids, items, catalog, settings);
     if (!rows.length) return onLog('这些商品已经不在任务列表里（或还没采集），没有生成发布前检查表');
     const name = reviewFileName({ fileName: label }, new Date());
     const saved = await deliver(reviewWorkbook({ rows, catalog, items }), name);
@@ -183,15 +196,18 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
   async function uploadReview(fileName, sheets) {
     const book = parseReviewBook(sheets);
     if (book.error) return onLog(`上传表格：${fileName}：${book.error}`);
+    await storage.ensureAccess();
     const [{ catalog, errors }, items, settings] = await Promise.all([loadVcCatalog(), itemRepo.findAll(), settingsRepo.get()]);
     errors.forEach(onLog);
     const candidates = items.filter((i) => i.product);
     const plan = planReviewImport(book.entries, { items: candidates, drafts: new Map(), catalog, settings, missingText: NOT_IN_TASKS, base: book.base });
     const drafts = new Map(plan.updates.map((u) => [u.id, u.edits]));
-    const pub = publishPlan({ ids: plan.matched, items, drafts, catalog, settings, held: templateChangedIds(plan.updates) });
+    const matched = new Set(plan.matched);
+    const pub = await withLocalImages(candidates.filter((item) => matched.has(item.id)), (localImages) =>
+      publishPlan({ ids: plan.matched, items, drafts, catalog, settings, localImages, held: templateChangedIds(plan.updates) }));
     const onDownloadIncomplete = async () => {
       try {
-        const rows = reviewRows(pub.incomplete.map((x) => x.id), items, catalog, settings, drafts);
+        const rows = await reviewRows(pub.incomplete.map((x) => x.id), items, catalog, settings, drafts);
         const name = reviewFileName({ fileName: '还缺项' }, new Date());
         const saved = await deliver(reviewWorkbook({ rows, catalog, items }), name);
         onLog(`已下载还缺项商品的发布前检查表 ${name}${saved ? `（另存到 ${saved}）` : ''}`);
@@ -211,7 +227,6 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
     await reload();
     if (choice !== 'publish') return onLog('只保存了修改，没有发布');
     if (!confirmCooldown()) return;
-    if (storage.isSet() && !(await storage.ensureAccess())) return onLog('请点击“存储位置”授权后再发布，以便读取本地主图');
     if (runner.getState().running) return onLog('有任务正在执行：修改已保存，等当前任务结束后勾选这些商品点“发布选中”');
     onLog(`开始发布 ${pub.ready.length} 条（填写完成后：${PUBLISH_ACTIONS[settings.publish.action] ?? settings.publish.action}）`);
     runner.publish(pub.ready);

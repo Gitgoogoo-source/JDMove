@@ -6,6 +6,7 @@ import { buildPropPlan, convertInputValue, findSourceValue } from './attr-mappin
 import { matchCategoryMap } from './category-pick.js';
 import { parseAttrDefaults } from './settings.js';
 import { publishImagePlan } from './publish-plan.js';
+import { DEFAULT_TRANSPARENT_PNG } from './local-layout.js';
 import { normalizeUpc, productUpc, skuAttrValueMap } from './sku-attrs.js';
 import { mergeFallbackUnits, parseSpecText, quantitiesByUnit } from './vc-spec.js';
 import { vcFormEntries, vcWeightKg } from './vc-form-values.js';
@@ -229,21 +230,27 @@ function templatePropBlockers(product, edits, settings, template) {
  * 打开发布页之前就能判断的缺项，缺了就不打开页面。有上架模板（templates/vc/）时，长宽高/毛重按模板里该类目的上下限检查，
  * 并按模板检查必填商品属性
  * @param {{product: object, edits?: object, settings: object, template?: object|null, localImages?: object|null}} input
- * @returns {{blockers: string[]}}
+ * @returns {{blockers: string[], transparentProblem: string}}
  */
 export function vcPreflight({ product, edits = {}, settings, template = null, localImages = null }) {
   const title = planTitle(product, edits, settings);
   const { mainImageUrls } = publishImagePlan({ product, edits, settings, localImages });
+  const folder = localImages?.dir ? `「${localImages.dir}」` : '该 SKU 的「主图」文件夹';
+  const setup = localImages ? '' : '请先设置「存储位置」。';
+  const transparentProblem = localImages?.transparentUrl ? '' : localImages?.error
+    ? `无法检查该 SKU 的「主图」文件夹。${localImages.error}`
+    : `${folder}中没有可用的透明底 PNG。${setup}请添加透图（默认文件名 ${DEFAULT_TRANSPARENT_PNG}）后再发布。`;
   const blockers = [
     ...(title ? [] : ['缺少标题']),
     ...priceBlockers(vcPrices(edits)),
     ...(vcField(product, edits, 'model') ? [] : [`缺少型号（${modelHint(product)}）`]),
-    ...(mainImageUrls.length ? [] : [localImages ? '本地主图目录没有可用的白底图' : '缺少主图']),
+    ...(mainImageUrls.length ? [] : [localImages?.mainImageUrls ? '本地主图目录没有可用的白底图' : '缺少主图']),
+    ...(transparentProblem ? [transparentProblem] : []),
     ...(product?.detailImages?.length ? [] : ['缺少详情图（采集时没有拿到详情图，请重新采集后再发布）']),
     ...formatBlockers(product, edits, vcTemplateLimits(template)),
     ...templatePropBlockers(product, edits, settings, template),
   ];
-  return { blockers };
+  return { blockers, transparentProblem };
 }
 
 /** 单规格商品的销售规格键值（如 香型规格: 【99%高纯小苏打】美白清新120g），用于非结构化规格框精确填写 */
@@ -415,9 +422,10 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
     props,
     images: {
       mainImageUrls, detailImageUrls,
-      transparentUrl: localImages?.transparentUrl ?? mainImageUrls[0] ?? null,
+      transparentUrl: localImages?.transparentUrl ?? null,
+      transparentProblem: pre.transparentProblem,
       aiRecUrl: mainImageUrls[0] ?? null,
-      ...(localImages && { local: true, keepTransparency: Boolean(localImages.transparentUrl) }),
+      local: Boolean(localImages?.mainImageUrls),
     },
     sku: { name: skuName(title, spec), spec, specValues: specValuesOf(product), upc },
     skuAttrValues,

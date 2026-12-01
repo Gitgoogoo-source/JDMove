@@ -3,6 +3,7 @@ import { itemBrand, brandKey } from './brand-folders.js';
 import { toOriginalImageUrl, isB2bItemUrl } from './url-utils.js';
 
 export const IMAGE_DIRS = { main: '主图', detail: '详情图' };
+export const DEFAULT_TRANSPARENT_PNG = '06.png';
 export const INFO_JSON = '商品信息.json';
 export const INFO_TXT = '商品信息.txt';
 // 采集时页面返回的原始数据（含完整商品主数据）：排查采集问题、以后补字段不用重新采集；只在采集时写，“保存到本地”不覆盖

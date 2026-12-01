@@ -110,11 +110,10 @@ function attrNode(attr, ctx, refs) {
 }
 
 function imagesNode(images) {
-  const bad = images.problems.length > 0;
-  const transparencyNote = images.keepTransparency ? '使用本地透明 PNG' : '由第一张主图自动去白底生成';
-  let hint = bad ? `缺少${images.problems.join('、')}：请在任务列表里点「重新采集」` : '';
+  const transparencyNote = images.transparentProblem ? '待添加' : images.transparentName || '本地透明 PNG';
+  const bad = images.problems.length > 0 || images.transparentProblem;
+  let hint = images.problems.length ? `缺少${images.problems.join('、')}：请在任务列表里点「重新采集」` : '';
   if (images.local && images.problems.includes('主图')) hint = '本地主图目录没有可用的白底图';
-  if (images.error) hint = `本地主图读取失败：${images.error}`;
   return h(
     'div',
     { class: `rv-images${bad ? ' is-missing' : ''}` },
@@ -160,7 +159,7 @@ function paint(ref, item) {
 }
 
 function messages(review) {
-  const blockers = review.blockers.map((b) => h('li', { class: 'error' }, `打开发布页前会拦下：${b}`));
+  const blockers = review.blockers.filter((b) => b !== review.images.transparentProblem).map((b) => h('li', { class: 'error' }, `打开发布页前会拦下：${b}`));
   const warnings = review.warnings.map((w) => h('li', { class: 'warn' }, w));
   return [...blockers, ...warnings];
 }
@@ -184,19 +183,20 @@ export function createReviewCard({ item, catalog, settings, localImages, getEdit
   });
   const status = h('div', { class: 'rv-status' });
   const tplBox = h('div', { class: 'rv-tpl' });
+  const imageNotice = h('p', { class: 'sub rv-missing rv-image-notice' });
   const body = h('div', { class: 'rv-body' });
   const toggle = h('button', { type: 'button', class: 'link' });
   const head = h(
     'header',
     { class: 'rv-head' },
     h('label', { class: 'rv-pick', title: '勾选的商品在点“保存并发布”时发布' }, pick, '发布'),
-    h('img', { class: 'thumb', src: localImages ? localImages.mainImageUrls[0] : safeImgSrc(getEdits()?.mainImages?.[0] ?? item.product?.mainImages?.[0]), referrerpolicy: 'no-referrer', alt: '' }),
+    h('img', { class: 'thumb', src: localImages?.mainImageUrls ? localImages.mainImageUrls[0] : safeImgSrc(getEdits()?.mainImages?.[0] ?? item.product?.mainImages?.[0]), referrerpolicy: 'no-referrer', alt: '' }),
     h('div', { class: 'rv-name' }, h('div', { class: 'title clamp' }, item.product?.title || `SKU ${item.skuId}`), h('div', { class: 'sub' }, sourceLine(item))),
     tplBox,
     status,
     toggle,
   );
-  const node = h('section', { class: 'rv-card' }, head, body);
+  const node = h('section', { class: 'rv-card' }, head, imageNotice, body);
   const setOpen = (on) => {
     open = on;
     body.hidden = !on;
@@ -221,7 +221,10 @@ export function createReviewCard({ item, catalog, settings, localImages, getEdit
         review.checks ? h('div', { class: 'sub rv-checks' }, `${review.checks} 项请核对`) : null,
       ].filter(Boolean),
     );
-    if (picked === null) pick.checked = review.ready;
+    imageNotice.textContent = review.images.transparentProblem;
+    imageNotice.hidden = !review.images.transparentProblem;
+    pick.disabled = Boolean(review.images.transparentProblem);
+    if (pick.disabled || picked === null) pick.checked = review.ready;
   }
 
   function refresh() {
@@ -246,13 +249,13 @@ export function createReviewCard({ item, catalog, settings, localImages, getEdit
   rebuild();
   return {
     node,
-    state: () => ({ review, match, picked: pick.checked }),
+    state: () => ({ review, match, picked: !pick.disabled && pick.checked }),
     rebuild,
     invalidInput: () => [...body.querySelectorAll('input')].find((i) => !i.checkValidity()) ?? null,
     expand: () => setOpen(true),
     setPicked: (on) => {
-      picked = on;
-      pick.checked = on;
+      picked = on && !pick.disabled;
+      pick.checked = picked;
     },
   };
 }
