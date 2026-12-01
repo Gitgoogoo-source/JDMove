@@ -8,8 +8,8 @@ import { mergeSettings } from '../src/shared/settings.js';
 const read = (f) => JSON.parse(fs.readFileSync(new URL(`../templates/vc/${f}`, import.meta.url), 'utf8'));
 const index = read('index.json');
 
-test('模板目录覆盖 312 个三级类目，文件齐全、四级类目都列出', () => {
-  assert.equal(index.templates.length, 312);
+test('模板目录覆盖 315 个三级类目，文件和已录制的末级类目对应', () => {
+  assert.equal(index.templates.length, 315);
   assert.equal(new Set(index.templates.map((e) => e.categoryId)).size, index.templates.length);
   const roots = new Set(index.templates.map((e) => e.path.split(' > ')[0]));
   assert.deepEqual([...roots].sort(), ['个人护理', '休闲食品', '家庭清洁/纸品', '母婴', '水饮冲调', '粮油调味'].sort());
@@ -32,6 +32,15 @@ test('其他一级类目也能按类目ID找到模板（牙膏、洗衣液、薯
 });
 
 const catalog = { entries: index.templates, byId: new Map(index.templates.map((e) => [e.categoryId, read(e.file)])) };
+
+test('新录制的婴童洗护模板覆盖实际末级类目，其他子类目不套用此模板', () => {
+  const path = ['1319', '1527'];
+  assert.deepEqual(vcTemplateRequired(findCatalogTemplate(catalog, [...path, '1559', '44750'])).productProps, ['适用人群', '类别']);
+  assert.deepEqual(vcTemplateRequired(findCatalogTemplate(catalog, [...path, '1560', '21333'])).skuProps, ['蚊香液数量']);
+  assert.deepEqual(vcTemplateRequired(findCatalogTemplate(catalog, [...path, '22491'])).skuProps, ['包装形式', '香型']);
+  assert.equal(findCatalogTemplate(catalog, [...path, '1559', '44751']), null);
+  assert.equal(findCatalogTemplate(catalog, [...path, '1560', '21334']), null);
+});
 
 test('四级类目的发布页和录制用的不同时，按四级类目取它自己的商品属性/SKU属性', () => {
   const tissue = read('15908.json');

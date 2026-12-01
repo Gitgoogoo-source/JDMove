@@ -35,6 +35,35 @@ test('组合、赠品、冲突数量、毛重或相邻 SKU 规格均不用于补
   assert.deepEqual(source.params, [{ name: '总净含量', value: '1.5kg' }, { name: '包装规格', value: '3袋' }]);
 });
 
+test('婴童日化包装形式按当前款清单和规格填写', () => {
+  const packForm = (leaf, packList, { title = '', spec = '', params = [] } = {}) => withPackListParams({
+    skuId: '1', packList, title, params, vc: { cateIds: [leaf], saleAttrs: [{ name: '规格', value: spec }] },
+  }).params.find((p) => p.name === '包装形式')?.value;
+  assert.equal(packForm('17834', '洗衣液300mL×2', { spec: '300mL×2' }), '组合装');
+  assert.equal(packForm('17834', '洗衣液300mL×2', { spec: '300mL×1' }), undefined);
+  assert.equal(packForm('17834', '洗衣液300mL×2', { params: [{ name: '包装形式', value: '补充装' }] }), '补充装');
+  assert.equal(packForm('29617', '洗沐泡泡550mL×1瓶'), '单瓶装');
+  assert.equal(packForm('29617', '洗沐泡泡550mL'), undefined);
+  assert.equal(packForm('22491', '手口湿巾10抽×30包', { title: '手口湿巾小包便携10抽×30包' }), '便携装');
+  assert.equal(packForm('22491', '手口湿巾10抽×30包'), undefined);
+});
+
+test('蚊香液瓶数和加热器个数分别写入，含两者的清单识别为套装', () => {
+  const mosquitoAttrs = (packList) => Object.fromEntries(withPackListParams({
+    packList, params: [{ name: '类别', value: '蚊香液' }],
+    vc: { cateIds: ['21333'], saleAttrs: [{ name: '规格', value: '无味7液+2器' }] },
+  }).params.map(({ name, value }) => [name, value]));
+  const kit = mosquitoAttrs('电热蚊香液45mlx7瓶+加热器2个');
+  assert.equal(kit['蚊香液数量'], '7瓶');
+  assert.equal(kit['加热器'], '2个');
+  assert.equal(kit['类别'], '蚊香液加热器套装');
+  assert.equal(kit['香型'], '无香型');
+  const refill = mosquitoAttrs('电热蚊香液45ml×7瓶');
+  assert.equal(refill['类别'], '蚊香液');
+  assert.equal(refill['加热器'], undefined);
+  assert.equal(mosquitoAttrs('蚊香加热器2个')['蚊香液数量'], undefined);
+});
+
 test('旧任务和旧商品文件导入后都能用已有包装清单补齐，保留手动编辑', async () => {
   const old = { id: '710001', skuId: '710001', product: { params: [{ name: '包装形式', value: '瓶装' }], packList: '测试商品375ml × 1' }, edits: { attrOverrides: { 包装规格: '1罐' } } };
   const data = { items: [old] };
@@ -59,6 +88,16 @@ test('SKU 数值与区间分别匹配同名控件，单位保留，缺容器时�
   const unknownPack = rows.find((r) => r.title === '包装规格');
   assert.equal(unknownPack.state, 'error');
   assert.equal(unknownPack.value, '1件');
+});
+
+test('宝宝洗衣液分别填写 mL 数值和区间，并将 L 换算为 mL', () => {
+  const template = JSON.parse(readFileSync(new URL('../templates/vc/1557.json', import.meta.url)));
+  const attrs = vcTemplateSkuAttrs(template.leafTemplates['17834']).filter((a) => a.title === '总净含量');
+  assert.equal(attrs.length, 2);
+  assert.deepEqual(skuQuantityFields(attrs, { 总净含量: '0.6L' }), {
+    numbers: { 总净含量: '600mL' }, select: { 总净含量: '500-999mL' },
+  });
+  assert.equal(skuQuantityFields(attrs, { 总净含量: '600g' }).numbers['总净含量'], '');
 });
 
 test('所选规格、清单与参数独立出现，或者互相印证时都能取值', () => {

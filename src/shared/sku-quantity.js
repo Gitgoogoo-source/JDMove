@@ -9,7 +9,7 @@ export const isExactTotal = (attr) => attr.title === '总净含量' && attr.kind
 export const isExactQuantity = (attr) => attr?.kind === 'numbers' || (attr?.kind === 'input' && Boolean(attr?.suffix));
 
 const fixedQuantity = (attr) => attr.kind === 'input' && (
-  (attr.title === '销售规格' && attr.suffix === '块') || (attr.title === '总净含量' && attr.suffix === 'g')
+  (attr.title === '销售规格' && attr.suffix === '块') || (attr.title === '总净含量' && /^(?:g|mL)$/i.test(attr.suffix))
 );
 const singleSegmentNumbers = (attr) => attr.kind === 'numbers' && attr.segments?.length === 1 && Boolean(attr.segments[0]?.units?.length);
 const PACK_LABEL = '包装规格';

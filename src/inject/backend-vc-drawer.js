@@ -445,7 +445,7 @@
     const value = plannedValue(label, ctx.values);
     const number = ctx.fallbackNumbers?.[label] ?? ctx.quantityFields?.numbers?.[label];
     const selection = ctx.quantityFields?.select?.[label] ?? value;
-    const exact = label === '是否特殊化妆品';
+    const exact = /^是否(?:特殊化妆品|儿童化妆品|消字号商品)$/.test(label);
     if (number !== undefined && qsa('input', root).some((i) => i.readOnly && !i.closest('.jd-select, .jd-select-v2'))) {
       return !!number && fillNumberPopover(root, number, unitOfValue(number));
     }

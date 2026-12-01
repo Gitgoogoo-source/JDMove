@@ -3,9 +3,10 @@
 // 这里照抄抽屉脚本（src/inject/backend-vc-drawer.js 的 plannedValue / pickText / 各控件取数）的规则，结果和发布时一致
 import { normSkuLabel as norm, plannedKey } from './sku-attrs.js';
 import { isExactQuantity, skuQuantityKey, skuQuantityValue, unitFromSpec } from './sku-quantity.js';
-import { builtinAttrDefaultsFor } from './vc-plan.js';
+import { builtinAttrDefaultsFor, skuFlavorFromSpec } from './vc-plan.js';
 import { parseAttrDefaults } from './settings.js';
 import { formatNumberParts, numberSegments } from './attr-numbers.js';
+import { exactClassification } from './attr-mapping.js';
 
 export { plannedKey };
 
@@ -68,7 +69,7 @@ function skuValue(attr, raw, units) {
       const hits = [...new Set(choices)].slice(0, attr.maxLength || choices.length);
       return hits.length ? { value: hits.join('、') } : { bad: `“${raw}”不在可选项里` };
     }
-    const hit = attr.title === '是否特殊化妆品' ? exactOption(labels, raw) : pickOption(labels, raw);
+    const hit = exactClassification(attr.title) ? exactOption(labels, raw) : pickOption(labels, raw);
     return hit ? { value: hit } : { bad: `“${raw}”不在可选项里` };
   }
   if (attr.suffix) {
@@ -86,18 +87,20 @@ function skuValue(attr, raw, units) {
  * @param {object} edits
  * @param {object} settings
  */
-export function skuValueSources(product, edits, settings) {
+export function skuValueSources(product, edits, settings, attrs = []) {
+  const flavor = skuFlavorFromSpec(product, attrs);
   return {
     overrides: edits?.attrOverrides ?? {},
     params: Object.fromEntries((product?.params ?? []).map((p) => [p.name, p.value])),
     defaults: { ...builtinAttrDefaultsFor(product), ...parseAttrDefaults(settings?.attrDefaultsText) },
+    fromSpec: flavor ? { 口味: flavor } : {},
   };
 }
 
 function sourceLabel(key, sources) {
   if (key in sources.overrides) return '手动填写';
   if (key in sources.params) return `采集参数“${key}”`;
-  return '属性默认值';
+  return !(key in sources.defaults) && Object.hasOwn(sources.fromSpec ?? {}, key) ? '规格' : '属性默认值';
 }
 
 /**
@@ -116,7 +119,7 @@ function sourceLabel(key, sources) {
  * @returns {ReviewAttr[]}
  */
 export function reviewSkuAttrs(attrs, { sources, units = {}, upcValues = {} }) {
-  const merged = { ...sources.defaults, ...sources.params, ...sources.overrides, ...upcValues };
+  const merged = { ...sources.fromSpec, ...sources.defaults, ...sources.params, ...sources.overrides, ...upcValues };
   return attrs.map((attr) => {
     const key = skuQuantityKey(attr, merged);
     const raw = key == null ? null : merged[key];

@@ -255,9 +255,20 @@ export function vcPreflight({ product, edits = {}, settings, template = null, lo
 
 /** 单规格商品的销售规格键值（如 香型规格: 【99%高纯小苏打】美白清新120g），用于非结构化规格框精确填写 */
 function specValuesOf(product) {
-  const own = product?.variants?.[0]?.values;
+  const variants = product?.variants ?? [];
+  const current = product?.skuId ? variants.find((v) => String(v?.skuId) === String(product.skuId)) : variants[0];
+  const own = current?.values ?? (variants.length === 1 && !variants[0]?.skuId ? variants[0]?.values : null);
   if (own && Object.keys(own).length) return { ...own };
   return Object.fromEntries((product?.vc?.saleAttrs ?? []).filter((a) => a?.name && a?.value).map((a) => [a.name, a.value]));
+}
+
+/** 所选规格明确写出一个可选口味时，用该选项补空值。 */
+export function skuFlavorFromSpec(product, attrs) {
+  const labels = attrs.find((attr) => attr.title === '口味' && attr.kind === 'select')?.options?.map((o) => o.label);
+  if (!labels?.length) return '';
+  const texts = Object.values(specValuesOf(product)).map(String);
+  const hits = new Set(labels.filter((label) => label?.endsWith('味') && label.length > 1 && texts.some((text) => text.includes(label))));
+  return hits.size === 1 ? [...hits][0] : '';
 }
 
 /** 单规格商品的规格文本（采集时只保留了链接对应的规格）；规格按钮没采到时用主数据里的销售属性 */
@@ -399,7 +410,10 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   // VC 不用默认 UPC：同一个条码填到所有商品上会被判重码，入仓还要贴码
   const upc = normalizeUpc(edits.upc) || productUpc(product);
   const { mainImageUrls, detailImageUrls } = publishImagePlan({ product, edits, settings, localImages });
-  const skuAttrValues = skuAttrValueMap({ params: product.params ?? [], defaults: attrDefaults, overrides });
+  const flavor = skuFlavorFromSpec(product, skuAttrs);
+  const skuAttrValues = skuAttrValueMap({
+    params: product.params ?? [], defaults: flavor ? { 口味: flavor, ...attrDefaults } : attrDefaults, overrides,
+  });
   // 京麦可把商品属性下沉到 SKU 行。旧模板仍可能把保质期记在商品属性里。
   const shelfLife = [...pageAttrs, ...vcTemplateAttrs(template)]
     .find((attr) => attr.title === '保质期' && attr.kind === 'numbers');

@@ -5,7 +5,7 @@ export const VC_TEMPLATE_DIR = 'templates/vc';
 
 /**
  * 在模板索引里找类目对应的模板条目
- * @param {{templates: Array<{categoryId: string, leafIds: string[], file: string}>}} index templates/vc/index.json
+ * @param {{templates: Array<{categoryId: string, leafIds: string[], file: string, matchLeafOnly?: boolean}>}} index templates/vc/index.json
  * @param {Array<string|number>|string|number} categoryIds 类目ID，或类目ID路径（从末级往上找，先命中的为准）
  * @returns {object|null}
  */
@@ -13,7 +13,7 @@ export function findVcTemplateEntry(index, categoryIds) {
   const ids = (Array.isArray(categoryIds) ? categoryIds : [categoryIds]).map(String).filter(Boolean).reverse();
   const list = index?.templates ?? [];
   for (const id of ids) {
-    const hit = list.find((t) => t.categoryId === id || t.leafIds.includes(id));
+    const hit = list.find((t) => t.leafIds.includes(id) || (!t.matchLeafOnly && t.categoryId === id));
     if (hit) return hit;
   }
   return null;

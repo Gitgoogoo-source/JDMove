@@ -56,6 +56,8 @@ function readMapParams(wareInfo) {
 }
 
 const COSMETIC_TYPE = '是否特殊化妆品';
+const CHILD_COSMETIC_TYPE = '是否儿童化妆品';
+const REGISTERED_COSMETIC_NAME = normalizeName('产品（注册/备案）名称');
 const COSMETIC_NUMBER_LABELS = new Set([
   '批准文号/备案编号', '批准文号', '备案编号', '化妆品备案编号', '化妆品注册证编号', '化妆品注册证号',
 ].map(normalizeName));
@@ -63,20 +65,39 @@ const COSMETIC_NUMBER_LABELS = new Set([
 const ORDINARY_COSMETIC_NUMBER = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新](?:G妆网备字|国牙膏网?备字)\d{10}|国(?:妆|牙膏)网?备[进制]字(?:\([^()]+\))?\d{10})(?!\d)/i;
 const SPECIAL_COSMETIC_NUMBER = /国妆特(?:进|制)?字[GHJ]?\d{8,10}(?!\d)/i;
 
+function childCosmeticParam(params, numbers) {
+  if (params.some((p) => normalizeName(p?.name) === CHILD_COSMETIC_TYPE)) return null;
+  const registeredName = params.find((p) => normalizeName(p?.name) === REGISTERED_COSMETIC_NAME)?.value;
+  const age = params.find((p) => normalizeName(p?.name) === '适用年龄')?.value;
+  const cosmetic = numbers.some((number) => !number.includes('牙膏') && (ORDINARY_COSMETIC_NUMBER.test(number) || SPECIAL_COSMETIC_NUMBER.test(number)));
+  // 备案名称和适用年龄都要指向儿童，仅靠营销标题或类目不能确定。
+  const childAge = /^(?:(?:[0-9]|1[0-2])\s*岁|婴幼儿|新生儿|儿童)/.test(String(age ?? ''));
+  return cosmetic && /婴幼儿|婴儿|婴童|儿童/.test(String(registeredName ?? '')) && childAge
+    ? { name: CHILD_COSMETIC_TYPE, value: '儿童化妆品' }
+    : null;
+}
+
 export function withCollectedParams(product) {
   const enriched = withPackListParams(product);
   const params = enriched?.params;
   if (!Array.isArray(params)) return enriched;
+  const sku = str(enriched.skuId);
+  // 部分京东商品把 SKU 编号当作登记证号的占位值。
+  let next = sku ? params.filter((p) => normalizeName(p?.name) !== '农药登记证号' || toHalfWidth(p.value).trim() !== sku) : params;
+  if (next.length === params.length) next = params;
   const type = params.find((p) => normalizeName(p?.name) === COSMETIC_TYPE);
   const current = str(type?.value);
-  if (current && current !== '非妆字号') return enriched;
   const numbers = params.filter((p) => COSMETIC_NUMBER_LABELS.has(normalizeName(p?.name))).map((p) => toHalfWidth(p.value).replace(/\s+/g, ''));
   const ordinary = numbers.some((value) => ORDINARY_COSMETIC_NUMBER.test(value));
   const special = numbers.some((value) => SPECIAL_COSMETIC_NUMBER.test(value));
   // 京东商品页有时写“非妆字号”，京麦只接受“非特殊化妆品”。用普通化妆品备案号确认后再换成后者。
-  if (ordinary === special || (current && !ordinary)) return enriched;
-  const value = { name: COSMETIC_TYPE, value: special ? '特殊化妆品' : '非特殊化妆品' };
-  return { ...enriched, params: type ? params.map((p) => p === type ? value : p) : [...params, value] };
+  if (ordinary !== special && (!current || (current === '非妆字号' && ordinary))) {
+    const value = { name: COSMETIC_TYPE, value: special ? '特殊化妆品' : '非特殊化妆品' };
+    next = type ? next.map((p) => p === type ? value : p) : [...next, value];
+  }
+  const child = childCosmeticParam(params, numbers);
+  if (child) next = [...next, child];
+  return next === params ? enriched : { ...enriched, params: next };
 }
 
 function fromColorSize(colorSize) {

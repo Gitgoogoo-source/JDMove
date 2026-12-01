@@ -6,6 +6,8 @@ import { buildVcPublishPlan, vcPreflight, vcTarget, vcTitle, vcActionLabel, vcWe
 import { ownErp, vcErpCodes, withErp } from '../src/shared/vc-erp.js';
 import { mergeSettings } from '../src/shared/settings.js';
 import { weightedLength } from '../src/shared/title.js';
+import { vcLeafTemplate } from '../src/shared/vc-templates.js';
+import { buildReview } from '../src/shared/vc-review.js';
 
 const product = () => ({
   skuId: '100114866451',
@@ -49,6 +51,23 @@ const settings = (patch = {}) => mergeSettings({ attrDefaultsText: '', ...patch 
 const localImages = { transparentUrl: 'blob:local-transparent' };
 
 const opt = (label, value) => ({ label, value });
+
+test('婴童牙膏从链接所选 SKU 的规格取可选口味，检查表和实际计划一致', () => {
+  const base = JSON.parse(readFileSync(new URL('../templates/vc/13289.json', import.meta.url)));
+  const template = vcLeafTemplate(base, '29624');
+  const p = { ...product(), params: [], variants: [
+    { skuId: '10002', values: { 规格: '草莓味65g×2' } },
+    { skuId: product().skuId, values: { 规格: '抗糖香橙味牙膏65g×2' } },
+  ] };
+  const input = { product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [] }, template, localImages };
+  assert.equal(buildVcPublishPlan(input).skuAttrValues['口味'], '橙味');
+  const flavor = buildReview(input).skuAttrs.find((attr) => attr.title === '口味');
+  assert.equal(flavor.value, '橙味');
+  assert.equal(flavor.from, '规格');
+  assert.equal(buildVcPublishPlan({ ...input, product: { ...p, skuId: '10003' } }).skuAttrValues['口味'], undefined);
+  assert.equal(buildVcPublishPlan({ ...input, edits: { ...input.edits, attrOverrides: { 口味: '草莓味' } } }).skuAttrValues['口味'], '草莓味');
+});
+
 // 常规抽纸[31403] 的商品属性（走查时页面上的 4 个）
 const SCHEMA = {
   attrs: [

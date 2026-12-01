@@ -184,6 +184,27 @@ test('保质期先用参数和主数据，再用图文详情的明确标注，�
   assert.deepEqual(normalizeProduct({ ...raw, wareInfo: { shelf_life: '730' } }).params, [{ name: '保质期', value: '730天' }]);
 });
 
+test('儿童化妆品由备案名称和适用年龄共同确认，保留明确的源值', () => {
+  const type = (params) => normalizeProduct({ domTitle: '儿童保湿霜', params }).params.find((p) => p.name === '是否儿童化妆品')?.value;
+  const filing = ['批准文号/备案编号', '沪G妆网备字2025001234'];
+  const name = ['产品（注册/备案）名称', '品牌婴幼儿保湿霜'];
+  const age = ['适用年龄', '0岁以上'];
+  assert.equal(type([filing, name, age]), '儿童化妆品');
+  assert.equal(type([filing, age]), undefined);
+  assert.equal(type([name, age]), undefined);
+  assert.equal(type([filing, name]), undefined);
+  assert.equal(type([filing, name, age, ['是否儿童化妆品', '非儿童化妆品']]), '非儿童化妆品');
+  assert.equal(type([['批准文号/备案编号', '浙国牙膏网备字2025000024'], name, age]), undefined);
+});
+
+test('农药登记证号保留明文证号，去掉复用本 SKU 的占位值', () => {
+  const number = (value) => normalizeProduct({
+    skuId: '100012340056', params: [['农药登记证号', value]],
+  }).params.find((p) => p.name === '农药登记证号')?.value;
+  assert.equal(number('100012340056'), undefined);
+  assert.equal(number('WP20201234'), 'WP20201234');
+});
+
 test('按明确的备案或注册编号补化妆品类型，保留原值并跳过冲突编号', () => {
   const type = (params) => normalizeProduct({ params }).params.find((p) => p.name === '是否特殊化妆品')?.value;
   const filing = ['批准文号/备案编号', '沪G妆网备字2025001234'];

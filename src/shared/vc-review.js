@@ -266,7 +266,8 @@ export function buildReview({ product, edits = {}, settings, template = null, lo
   const props = reviewPropAttrs(propAttrs, plan.props.report, edits.attrOverrides);
   const skuAttrsOn = settings.publish.fillSkuAttrs !== false;
   const upc = plan.sku.upc ? { [UPC_LABEL]: plan.sku.upc } : {};
-  const skuAttrs = reviewSkuAttrs(vcTemplateSkuAttrs(template), { sources: skuValueSources(product, edits, settings), units: plan.skuAttrUnits, upcValues: upc });
+  const skuTemplate = vcTemplateSkuAttrs(template);
+  const skuAttrs = reviewSkuAttrs(skuTemplate, { sources: skuValueSources(product, edits, settings, skuTemplate), units: plan.skuAttrUnits, upcValues: upc });
   const images = imagesOf(plan, product, localImages);
   const skuProblems = skuAttrsOn ? skuAttrs.filter(attrProblem) : [];
   // 填错（state=error）的带上原因，缺的只有名字：“缺 京东价”和“京东价高于市场价”要分开说

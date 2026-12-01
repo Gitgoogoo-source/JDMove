@@ -284,8 +284,13 @@ function guessValues(attr, product) {
   return [];
 }
 
+export const exactClassification = (title) => /^是否(?:特殊化妆品|儿童化妆品|消字号商品)$/.test(title);
+
 function convertSelect(attr, raw, lenient) {
   const options = attr.options ?? [];
+  if (exactClassification(attr.title)) {
+    return options.find((o) => normalizeName(o.label) === normalizeName(raw))?.value ?? null;
+  }
   const range = rangeOption(options, raw);
   if (range !== undefined) {
     const exact = options.find((o) => normalizeName(o.label) === normalizeName(raw));

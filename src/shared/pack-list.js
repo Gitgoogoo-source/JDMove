@@ -230,6 +230,36 @@ function currentAttributes(product) {
   return [...attrs, ...(Array.isArray(product.vc?.saleAttrs) ? product.vc.saleAttrs : [])];
 }
 
+function babyPackForm(leaf, title, packList, specTexts, statedCount) {
+  if (!['22491', '17834', '29617'].includes(leaf)) return '';
+  const texts = [packList, ...specTexts, title].map(toHalfWidth);
+  if (leaf === '22491') {
+    return texts.some((text) => /便携装|便携小包|小包便携/.test(text)) ? '便携装' : '';
+  }
+  const list = readPackList(packList);
+  const count = list?.count;
+  if (!count || (statedCount && count !== statedCount)) return '';
+  if (specTexts.some((text) => {
+    const spec = readSize(text, list);
+    return spec === null || (spec?.count && spec.count !== count);
+  })) return '';
+  if (leaf === '17834') return count > 1 ? '组合装' : '';
+  if (list.container !== '瓶' || texts.some((text) => /补充装|替换装|袋装/.test(text))) return '';
+  return count === 1 ? '单瓶装' : count === 2 ? '双瓶装' : '组合装';
+}
+
+function mosquitoPackAttrs(packList) {
+  const parts = toHalfWidth(packList).split(/[+、,，;；\r\n]+/).map((text) => text.trim());
+  const liquids = parts.filter((text) => /蚊香液/.test(text));
+  const liquid = liquids.length === 1 ? readSize(liquids[0], null, { allowTrailingContainer: true }) : null;
+  if (liquid?.container !== '瓶' || !liquid.count) return {};
+  const heaters = parts.filter((text) => /^(?:加热器\s*[*×x]?\s*[1-9]\d*\s*个?|[1-9]\d*\s*个?\s*加热器)$/i.test(text));
+  return {
+    蚊香液数量: liquid.count + '瓶',
+    ...(heaters.length === 1 ? { 加热器: heaters[0].match(/\d+/)[0] + '个', 类别: '蚊香液加热器套装' } : {}),
+  };
+}
+
 // 普通洗衣皂的块数和克数都只计算皂块。容量用 mL 标注的混装商品单独留在包装清单里。
 function soapSize(text) {
   const parts = toHalfWidth(text).split(/[+\r\n]/).filter((part) => SOAP_NAME.test(part));
@@ -268,7 +298,7 @@ export function withPackListParams(product) {
   if (!product || (product.params != null && !Array.isArray(product.params))) return product;
   const params = product.params ?? [];
   const param = (name) => params.find((p) => p?.name === name)?.value;
-  const leafId = product.vc?.cateIds?.at(-1);
+  const leafId = String(product.vc?.cateIds?.at(-1) ?? '');
   const needsPerItem = ['磨砂膏', '洗洁精', '爆炸盐/校服净/漂白/彩漂'].includes(product.leafCategory) || ['34485', '15930', '22280'].includes(leafId);
   const soap = product.leafCategory === '普通洗衣皂' || leafId === '15926';
   const detergent = product.leafCategory === '普通洗衣液' || leafId === '15924';
@@ -298,6 +328,18 @@ export function withPackListParams(product) {
   const packList = product.packList || param('包装清单');
   const specTexts = [...params, ...current].filter((p) => /规格$/.test(p?.name) && p.name !== '包装规格' && p.name !== '单颗规格'
     && !(soap && p.name === '销售规格' && /^[1-9]\d*块$/.test(p.value))).map((p) => p.value);
+  if (!PACK_FORM_NAMES.some(param)) {
+    const form = babyPackForm(leafId, product.title, packList, specTexts, Number(stated?.[1]));
+    if (form) extra.push({ name: '包装形式', value: form });
+  }
+  if (leafId === '21333') {
+    for (const [name, value] of Object.entries(mosquitoPackAttrs(packList))) {
+      // 源页面可能把包含药液和加热器的套装简写成“蚊香液”。
+      if (!param(name) || (name === '类别' && param(name) === '蚊香液')) extra.push({ name, value });
+    }
+    const scent = [product.title, ...specTexts].some((text) => /无香型|无味/.test(String(text ?? '')));
+    if (!param('香型') && scent) extra.push({ name: '香型', value: '无香型' });
+  }
   if (soap && !param('销售规格')) {
     const counts = new Set([packList, ...specTexts, product.title].map((text) => soapSize(text)?.count).filter(Boolean));
     if (counts.size === 1) extra.push({ name: '销售规格', value: `${[...counts][0]}块` });

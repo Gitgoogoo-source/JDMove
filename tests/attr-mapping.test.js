@@ -93,6 +93,14 @@ test('buildPropPlan reports missing required attributes', () => {
   assert.deepEqual(plan.values, {});
 });
 
+test('有相反选项的化妆品分类必须按明确的选项名称填写', () => {
+  const title = '是否儿童化妆品';
+  const kind = { field: 'child', title, kind: 'select', required: true, options: [opt('儿童化妆品', '1'), opt('非儿童化妆品', '2')] };
+  const plan = (value) => buildPropPlan([kind], { params: [{ name: title, value }] });
+  assert.deepEqual(plan('非儿童化妆品').values, { child: '2' });
+  assert.deepEqual(plan('非儿童用').missingRequired, [title]);
+});
+
 test('buildPropPlan derives 进口 for foreign origin', () => {
   const plan = buildPropPlan(
     [attrs[7]],

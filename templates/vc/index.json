@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-22",
+  "updatedAt": "2026-12-02",
   "templates": [
     {
       "categoryId": "37038",
@@ -1241,6 +1241,41 @@
         "17849"
       ],
       "file": "1558.json"
+    },
+    {
+      "categoryId": "1559",
+      "categoryName": "日常护理",
+      "path": "母婴 > 婴童洗护 > 日常护理",
+      "isLeaf": false,
+      "publishCategoryId": "44750",
+      "leafIds": [
+        "44750"
+      ],
+      "matchLeafOnly": true,
+      "file": "1559.json"
+    },
+    {
+      "categoryId": "22491",
+      "categoryName": "婴童湿巾",
+      "path": "母婴 > 婴童洗护 > 婴童湿巾",
+      "isLeaf": true,
+      "publishCategoryId": "22491",
+      "leafIds": [
+        "22491"
+      ],
+      "file": "22491.json"
+    },
+    {
+      "categoryId": "1560",
+      "categoryName": "驱蚊用品",
+      "path": "母婴 > 婴童洗护 > 驱蚊用品",
+      "isLeaf": false,
+      "publishCategoryId": "21333",
+      "leafIds": [
+        "21333"
+      ],
+      "matchLeafOnly": true,
+      "file": "1560.json"
     },
     {
       "categoryId": "31401",
