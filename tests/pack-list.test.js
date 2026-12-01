@@ -292,3 +292,53 @@ test('洗衣粉清单描述后接尾部乘数、漂白剂单件净含量、洗�
   assert.equal(unsafePod['颗数'], undefined);
   assert.equal(unsafePod['单颗规格'], undefined);
 });
+
+test('卫生巾无星号清单（卫生巾1箱）与日安裤/安睡裤规格（适用体重、尺码）可准确解析', () => {
+  const mapOf = (raw) => Object.fromEntries(normalizeProduct(raw).params.map((x) => [x.name, x.value]));
+
+  // 100244864225 日用卫生巾：包装清单“卫生巾1箱”无星号也能解析出包装规格 1箱
+  const pad = normalizeProduct({
+    skuId: '100244864225',
+    domTitle: '七度空间优雅棉柔日用卫生巾245mm5片10包【新国标认证】',
+    crumbs: ['个人护理', '女性护理', '卫生巾', '日用卫生巾', '七度空间（SPACE 7）'],
+    packList: '卫生巾1箱',
+    wareInfo: { category_id: '16800', category_id4: '27488', sale_attributes: '[{"saleName":"规格","saleValue":"棉柔 245mm 50片 【透气干爽】"}]' },
+  });
+  assert.equal(Object.fromEntries(pad.params.map((x) => [x.name, x.value]))['包装规格'], '1箱');
+  assert.equal(withPackListParams(pad), pad, '重复调用保持幂等');
+
+  // 安全边界：促销/通用词“第2件”“买2箱”或多项容器冲突不误解析
+  assert.equal(mapOf({ packList: '第2件' })['包装规格'], undefined);
+  assert.equal(mapOf({ packList: '买2箱' })['包装规格'], undefined);
+  assert.equal(mapOf({ packList: '电动牙刷1把 刷头2支' })['包装规格'], undefined);
+
+  // 100265996917 日安裤（21489 > 44178）：从规格提取适用体重；缺少尺码参数时也能从规格补尺码
+  const pants = normalizeProduct({
+    skuId: '100265996917',
+    domTitle: '七度空间小暖心东方棉日安裤L码66片装【新国标认证】',
+    crumbs: ['个人护理', '女性护理', '日安裤/安睡裤', '日安裤', '七度空间（SPACE 7）'],
+    packList: '日安裤',
+    params: [['尺码', 'L'], ['材质', '棉柔'], ['产地', '中国大陆'], ['卫生安全等级', '标准级']],
+    wareInfo: { category_id: '21489', category_id4: '44178', sale_attributes: '[{"saleName":"规格","saleValue":"L 66条 100-140斤 【温养调经】"}]' },
+  });
+  assert.equal(Object.fromEntries(pants.params.map((x) => [x.name, x.value]))['适用体重'], '100-140斤');
+  assert.equal(withPackListParams(pants), pants, '日安裤重复调用保持幂等');
+
+  // 缺尺码、kg 写法及带包装清单（1包）的日安裤：kg 换算为斤，且体重区间不阻塞包装规格解析
+  const pantsKg = mapOf({
+    skuId: '100265996999',
+    crumbs: ['个人护理', '女性护理', '日安裤/安睡裤', '安睡裤', '七度空间（SPACE 7）'],
+    packList: '安睡裤1包',
+    wareInfo: { category_id: '21489', category_id4: '44177', sale_attributes: '[{"saleName":"规格","saleValue":"M-L 20条 40-55kg"}]' },
+  });
+  assert.equal(pantsKg['适用体重'], '80-110斤');
+  assert.equal(pantsKg['尺码'], 'M-L');
+  assert.equal(pantsKg['包装规格'], '1包');
+
+  // 非日安裤类目（如纸尿裤）不做斤换算
+  assert.equal(mapOf({
+    skuId: '100265996998',
+    crumbs: ['母婴', '尿裤湿巾', '拉拉裤', '帮宝适'],
+    wareInfo: { category_id: '7057', sale_attributes: '[{"saleName":"规格","saleValue":"L 9-14kg"}]' },
+  })['适用体重'], undefined);
+});

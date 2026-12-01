@@ -169,20 +169,24 @@ export async function readLocalPublishImages(root, item, { isTransparent = isTra
     }
     entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
     const main = [];
-    let transparent = null;
+    const namedTransparents = [];
+    const numberedTransparents = [];
     for (const { name, handle } of entries) {
       const file = await handle.getFile();
       if (!file.size) throw new Error(`主图文件为空：${name}`);
       const namedTransparent = /透图|透明|transparent/i.test(name);
-      const numberedTransparent = /^0*6\.png$/i.test(name);
+      const numberedTransparent = /^\d+\.png$/i.test(name);
       if ((namedTransparent || numberedTransparent) && /\.png$/i.test(name) && await isTransparent(file)) {
-        if (transparent) throw new Error('主图目录中有多张透图，请只保留一张');
-        transparent = file;
+        (namedTransparent ? namedTransparents : numberedTransparents).push(file);
       } else {
         if (namedTransparent) throw new Error(`透图需要透明底 PNG：${name}`);
         main.push(file);
       }
     }
+    if (namedTransparents.length > 1 || (!namedTransparents.length && numberedTransparents.length > 1)) {
+      throw new Error('主图目录中有多张透图，请只保留一张');
+    }
+    const transparent = namedTransparents[0] ?? numberedTransparents[0] ?? null;
     return { main, transparent, dir: `${brand}/${target.sku}/${IMAGE_DIRS.main}` };
   }
   return null;

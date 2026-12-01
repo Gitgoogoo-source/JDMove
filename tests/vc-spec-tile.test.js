@@ -551,3 +551,71 @@ test('SKU 保质期兜底读取 features.sldays 字段，且 22280 漂白液可�
   assert.equal(res.recognizedPack, '1瓶');
   assert.equal(shelf.trigger.value, '730天');
 });
+
+test('vcFillSpec：日安裤（44178）规格抽屉可一次填齐尺码、总片数（条）与适用体重（100-140斤）', async () => {
+  const sizeInput = input('请选择尺码');
+  const sizePop = el('div.jd-popper', { shown: false }, [
+    ...['S', 'M', 'M-L', 'L', 'XL'].map((label) =>
+      el('button', { ownText: label, onClick: () => { sizeInput.value = label; sizePop.shown = false; } }),
+    ),
+  ]);
+  sizeInput.onClick = () => { sizePop.shown = true; };
+
+  const weightInput = input('请输入或选择适用体重');
+  const weightPop = el('div.jd-popper', { shown: false }, [
+    ...['80-110斤', '100-140斤', '120-170斤'].map((label) =>
+      el('button', { ownText: label, onClick: () => { weightInput.value = label; weightPop.shown = false; } }),
+    ),
+  ]);
+  weightInput.onClick = () => { weightPop.shown = true; };
+
+  const totalQty = el('div.sale-number-units', {}, [input('请输入'), unitSelect(['片', '条'])]);
+  const page = skuDrawer([
+    skuField('尺码', el('div.sale-structured-template', {}, [sizeInput])),
+    skuField('总片数', totalQty),
+    skuField('适用体重', el('div.sale-structured-template', {}, [weightInput])),
+  ], [sizePop, weightPop]);
+
+  const res = await load(page).vcFillSpec({
+    values: { 尺码: 'L', 适用体重: '100-140斤' },
+    units: { 条: '66', 斤: '140' },
+    desc: '温养调经',
+  });
+  assert.equal(res.confirmed, true);
+  assert.deepEqual([...res.missing], []);
+  assert.equal(sizeInput.value, 'L');
+  assert.deepEqual(totalQty.querySelectorAll('input').map((i) => i.value), ['66', '条']);
+  assert.equal(weightInput.value, '100-140斤');
+});
+
+test('vcFillSpec：模板弹层不受其他含空节点的 jd-popper 干扰，且预填其他值时先清空再重选', async () => {
+  // 模拟页面上已有可见的 tooltip/过渡态 jd-popper（含空 span，如箭头或未渲染节点）
+  const stalePop = el('div.jd-popper', { shown: true }, [el('span.jd-popper__arrow'), el('div', { ownText: '提示信息' })]);
+
+  const matInput = input('请输入或选择材质');
+  matInput.value = '纯棉'; // 模拟识图预填了错误材质
+  const clearBtn = el('span.jd-input__clear', { onClick: () => { matInput.value = ''; } });
+  const matPop = el('div.jd-popper', { shown: false }, [
+    el('div.sale-structured-content_header', {}, [el('div.left-content-title', { ownText: '材质' })]),
+    ...['蚕丝', '纯棉', '棉柔'].map((label) =>
+      el('label.jd-checkbox-button', {}, [
+        el('span.jd-checkbox-button__inner', {}, [
+          el('span.color-ball'),
+          el('span.text', { ownText: label, onClick: () => { matInput.value = label; matPop.shown = false; } }),
+        ]),
+      ]),
+    ),
+  ]);
+  // 仅当输入框已清空时才显示完整选项列表（与京麦 SaleStructuredTemplate 一致）
+  matInput.onClick = () => {
+    if (!matInput.value) matPop.shown = true;
+  };
+  const page = skuDrawer([
+    skuField('材质', el('div.sale-structured-template', {}, [matInput, clearBtn])),
+  ], [stalePop, matPop]);
+
+  const res = await load(page).vcFillSpec({ values: { 材质: '棉柔' } });
+  assert.equal(res.confirmed, true);
+  assert.deepEqual([...res.missing], []);
+  assert.equal(matInput.value, '棉柔');
+});

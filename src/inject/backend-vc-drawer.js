@@ -135,7 +135,11 @@
   };
   const pickText = (els, value) => {
     const want = norm(value);
-    return exactText(els, value) || els.find((el) => want && (norm(textOf(el)).includes(want) || want.includes(norm(textOf(el))))) || null;
+    if (!want) return null;
+    return exactText(els, value) || els.find((el) => {
+      const text = norm(textOf(el));
+      return text && (text.includes(want) || want.includes(text));
+    }) || null;
   };
 
   function hoverClick(el) {
@@ -240,21 +244,39 @@
     return input.value === String(value);
   }
 
-  /** 可输入可选择（包装形式、刷毛分类）：只选页面给的选项，多值时优先按首个词精确匹配，匹配不上不乱填 */
+  /** 可输入可选择（包装形式、刷毛分类、材质、尺码、适用体重）：只选页面给的选项，多值时优先按首个词精确匹配，匹配不上不乱填 */
   async function fillTemplate(root, value) {
     const input = root.querySelector('.sale-structured-template input');
     if (!input || !value) return false;
+    if (input.value && norm(input.value) === norm(value)) return true;
     const tokens = String(value).split(/[\s,，、/;；|]+/).filter(Boolean);
+    const leaves = (p) => qsa('button, span, div', p).filter(
+      (e) => !e.children.length && textOf(e) && !e.closest('.sale-structured-content_header'),
+    );
     const matchBtn = (els) => exactText(els, value)
       || (tokens.length > 1 && tokens.map((t) => exactText(els, t)).find(Boolean))
       || pickText(els, value);
+    // 已预填不同值时，京麦点击只开搜索弹层、看不到完整候选，先清空再打开完整列表
+    if (input.value) {
+      const clear = root.querySelector('.sale-structured-template .jd-input__clear');
+      if (clear) click(clear);
+      else setNativeValue(input, '');
+      await sleep(100);
+    }
+    const before = new Set(qsa('.jd-popper').filter(visible));
     click(input);
-    const pop = await waitFor(() => qsa('.jd-popper').find((p) => visible(p) && matchBtn(qsa('button, span, div', p).filter((e) => !e.children.length))), { timeout: 2000 });
-    const hit = pop && matchBtn(qsa('button, span, div', pop).filter((e) => !e.children.length && textOf(e)));
-    if (hit) click(hit.closest('button') || hit);
-    else document.body.click();
+    const pop = await waitFor(
+      () => qsa('.jd-popper').find((p) => !before.has(p) && visible(p) && matchBtn(leaves(p))),
+      { timeout: 2500 },
+    );
+    const hit = pop && matchBtn(leaves(pop));
+    if (hit) {
+      click(hit.closest('button') || hit);
+      return Boolean(await waitFor(() => input.value, { timeout: 1200, interval: 100 }));
+    }
+    if (document.body) click(document.body);
     await sleep(200);
-    return !!hit && !!input.value;
+    return false;
   }
 
   /**

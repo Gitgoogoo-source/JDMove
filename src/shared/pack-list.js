@@ -4,8 +4,10 @@ import { UNIT_GROUPS } from './attr-numbers.js';
 
 const MEASURE = /(\d+(?:\.\d+)?)\s*(毫升|升|ml|l|毫克|千克|公斤|斤|克|mg|kg|g)(?=$|[^a-z]|x\s*\d)/gi;
 const PACK_UNITS = '瓶桶罐袋盒包箱把支块板套挂个件';
+const CONCRETE_PACK_UNITS = '瓶桶罐袋盒包箱把支块板套挂';
 const PACK_COUNT = new RegExp(`^([1-9]\\d*)\\s*([${PACK_UNITS}])?装?$`);
 const LIST_COUNT = new RegExp(`(?:[*×]|(?<![a-z])x)\\s*([1-9]\\d*)\\s*([${PACK_UNITS}])?装?$`, 'i');
+const TRAILING_PACK_COUNT = new RegExp(`(?<![\\d.第买拍满限送赠])([1-9]\\d*)\\s*([${CONCRETE_PACK_UNITS}])装?$`);
 const COPIES = new RegExp(`^\\s*(?:/\\s*([${PACK_UNITS}]))?\\s*[*×x]\\s*([1-9]\\d*)\\s*([${PACK_UNITS}])?(?:\\s*[*×x]\\s*1(?![\\d.]))?`, 'i');
 const ADJACENT_COUNT = new RegExp(`^\\s*([1-9]\\d*)\\s*([${PACK_UNITS}])`);
 const PACK_FORM = new RegExp(`^([${PACK_UNITS}])装?$`);
@@ -31,7 +33,38 @@ const POD_UNIT_PATTERNS = [
   /(?<![\d.])(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)\s*[*×x]\s*[1-9]\d*\s*颗/gi,
   /(?<![\d.])[1-9]\d*\s*颗\s*[*×x]\s*(\d+(?:\.\d+)?)\s*(g|克|ml|毫升)(?![a-z])/gi,
 ];
+const PERIOD_WEIGHT_RE = /(?<![\d.])(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\d+)?)\s*(斤|kg|公斤)(?![a-z])/gi;
+const PERIOD_SIZE_RE = /(?:^|[\s,，/【\[(])(XXS|XS|S-M|M-L|L-XL|XL-XXL|XXL|2XL|XL|S|M|L|均码)(?:码)?(?=$|[\s,，/】\])])/gi;
 const hasMeasure = (text) => [...String(text ?? '').matchAll(MEASURE)].length > 0;
+
+function readSuitableWeight(value) {
+  const text = toHalfWidth(value).trim();
+  if (!text) return undefined;
+  const found = new Set();
+  for (const m of text.matchAll(PERIOD_WEIGHT_RE)) {
+    const unit = m[3].toLowerCase();
+    const scale = unit === '斤' ? 1 : 2;
+    const low = Number((Number(m[1]) * scale).toFixed(3));
+    const high = Number((Number(m[2]) * scale).toFixed(3));
+    if (Number.isFinite(low) && Number.isFinite(high) && low > 0 && low < high && low >= 50 && high <= 300) {
+      found.add(`${low}-${high}斤`);
+    }
+  }
+  if (!found.size) return undefined;
+  return found.size === 1 ? [...found][0] : null;
+}
+
+function readPeriodPantSize(value) {
+  const text = toHalfWidth(value).trim();
+  if (!text) return undefined;
+  const found = new Set();
+  for (const m of text.matchAll(PERIOD_SIZE_RE)) {
+    const token = m[1] === '均码' ? '均码' : m[1].toUpperCase();
+    found.add(token === '2XL' ? 'XXL' : token);
+  }
+  if (!found.size) return undefined;
+  return found.size === 1 ? [...found][0] : null;
+}
 
 function readPodCount(value) {
   const text = toHalfWidth(value).trim();
@@ -83,7 +116,7 @@ function measure(match) {
 }
 
 /** undefined 表示没有计量信息，null 表示存在歧义。含量和件数可以各自独立出现。 */
-function readSize(value, corroboratingList, { toothpaste = false } = {}) {
+function readSize(value, corroboratingList, { toothpaste = false, allowTrailingContainer = false } = {}) {
   const text = toothpaste ? stripToothpasteAccessory(value) : toHalfWidth(value).trim();
   const matches = [...text.matchAll(MEASURE)];
   const last = matches.at(-1);
@@ -125,7 +158,11 @@ function readSize(value, corroboratingList, { toothpaste = false } = {}) {
   if (UNSAFE.test(checked)) return null;
   if (!last) {
     const bare = text.match(PACK_COUNT);
-    const count = bare?.[2] ? bare : text.match(LIST_COUNT) || (toothpaste ? text.match(TOOTHPASTE_TRAILING_COUNT) : null);
+    const count = bare?.[2]
+      ? bare
+      : text.match(LIST_COUNT)
+        || (toothpaste ? text.match(TOOTHPASTE_TRAILING_COUNT) : null)
+        || (allowTrailingContainer ? text.match(TRAILING_PACK_COUNT) : null);
     if (count && MORE_COUNTS.test(text.slice(0, count.index))) return null;
     return count ? { count: Number(count[1]), container: count[2] || '' } : undefined;
   }
@@ -179,8 +216,8 @@ function readPackList(value, { toothpaste = false } = {}) {
   const joined = text.includes('+');
   const lines = text.trim().split(joined ? /\s*\+\s*/ : /[\r\n]+/).map((line) => line.trim());
   if (joined && lines.some((line) => !/[\u4e00-\u9fff]/.test(line))) return null;
-  if (lines.length <= 1) return readSize(lines[0], null, { toothpaste });
-  const sizes = lines.map((line) => readSize(line, null, { toothpaste }));
+  if (lines.length <= 1) return readSize(lines[0], null, { toothpaste, allowTrailingContainer: true });
+  const sizes = lines.map((line) => readSize(line, null, { toothpaste, allowTrailingContainer: true }));
   const first = sizes[0];
   const units = new Set(sizes.map((size) => size?.container).filter(concreteUnit));
   if (units.size > 1 || sizes.some((size) => !size?.n || size.isTotal || (!joined && !size.count) || !sameSize(size, first))) return null;
@@ -237,10 +274,18 @@ export function withPackListParams(product) {
   const detergent = product.leafCategory === '普通洗衣液' || leafId === '15924';
   const toothpaste = product.leafCategory === '牙膏' || leafId === '16806';
   const pods = product.leafCategory === '洗衣凝珠' || leafId === '21488';
+  const periodPants = ['日安裤/安睡裤', '日安裤', '安睡裤'].includes(product.leafCategory)
+    || ['21489', '44177', '44178'].includes(leafId)
+    || Boolean(product.vc?.cateIds?.includes('21489'));
 
   const current = currentAttributes(product);
   const extra = [];
-  for (const name of ['总净含量', '包装规格', '单件净含量', ...(toothpaste ? ['包装数量'] : []), ...(pods ? ['颗数', '单颗规格'] : [])]) {
+  for (const name of [
+    '总净含量', '包装规格', '单件净含量',
+    ...(toothpaste ? ['包装数量'] : []),
+    ...(pods ? ['颗数', '单颗规格'] : []),
+    ...(periodPants ? ['适用体重', '尺码'] : []),
+  ]) {
     const values = new Set(current.filter((p) => p?.name === name && p.value).map((p) => p.value));
     if (!param(name) && values.size === 1) extra.push({ name, value: [...values][0] });
   }
@@ -281,6 +326,25 @@ export function withPackListParams(product) {
       }
     }
   }
+  if (periodPants) {
+    if (!attribute('适用体重')) {
+      const specWeights = [...new Set(specTexts.map(readSuitableWeight).filter((v) => v !== undefined))];
+      if (specWeights.length === 1 && specWeights[0] != null) {
+        extra.push({ name: '适用体重', value: specWeights[0] });
+      } else if (!specWeights.length) {
+        const fallbackWeights = [...new Set([product.vc?.shortTitle, product.title].map(readSuitableWeight).filter((v) => v !== undefined))];
+        if (fallbackWeights.length === 1 && fallbackWeights[0] != null) {
+          extra.push({ name: '适用体重', value: fallbackWeights[0] });
+        }
+      }
+    }
+    if (!attribute('尺码')) {
+      const specSizes = [...new Set(specTexts.map(readPeriodPantSize).filter((v) => v !== undefined))];
+      if (specSizes.length === 1 && specSizes[0] != null) {
+        extra.push({ name: '尺码', value: specSizes[0] });
+      }
+    }
+  }
   const result = () => extra.length
     ? { ...product, params: [...params.filter((p) => !extra.some(({ name }) => p?.name === name)), ...extra] }
     : product;
@@ -294,8 +358,9 @@ export function withPackListParams(product) {
     if (value) extra.push({ name: '总净含量', value });
   }
   const specs = [...new Set(specTexts)].map((value) => {
-    const size = readSize(value, list, { toothpaste });
-    return size === null && list?.multiLine && toHalfWidth(value).includes('+') ? readPackList(value, { toothpaste }) : size;
+    const input = periodPants ? toHalfWidth(value).replace(PERIOD_WEIGHT_RE, ' ') : value;
+    const size = readSize(input, list, { toothpaste });
+    return size === null && list?.multiLine && toHalfWidth(input).includes('+') ? readPackList(input, { toothpaste }) : size;
   });
   const perItem = readSize(single || param('单包净含量') || param('单瓶净含量') || param('单罐净含量') || param('单支净含量'));
   const candidates = [list, ...specs, perItem];

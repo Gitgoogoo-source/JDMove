@@ -154,3 +154,29 @@ test('普通 06.png 仍作主图，空主图目录不回到采集链接', async 
   assert.deepEqual(local.main.map((file) => file.name), ['06.png']);
   assert.equal(local.transparent, null);
 });
+
+test('07.png / 08.png 等任意编号透明 PNG 都能识别为透图，命名透图优先于编号透图', async () => {
+  const root = fakeDir();
+  const brand = await root.getDirectoryHandle('华为（HUAWEI）', { create: true });
+  const sku = await brand.getDirectoryHandle(item.skuId, { create: true });
+  const main = await sku.getDirectoryHandle('主图', { create: true });
+  const put = async (name, value) => (await (await main.getFileHandle(name, { create: true })).createWritable()).write(value);
+  await put('01.jpg', 'one');
+  await put('07.jpg', 'seven');
+  await put('08.png', 'jd transparent');
+  const isTransparent = async (file) => file.name.endsWith('.png');
+
+  const auto = await readLocalPublishImages(root, item, { isTransparent });
+  assert.deepEqual(auto.main.map((f) => f.name), ['01.jpg', '07.jpg']);
+  assert.equal(auto.transparent?.name, '08.png');
+
+  // 用户手动放入“透图.png”时优先使用它，同时不把采集到的透明 08.png 混进方图
+  await put('透图.png', 'custom transparent');
+  const custom = await readLocalPublishImages(root, item, { isTransparent });
+  assert.deepEqual(custom.main.map((f) => f.name), ['01.jpg', '07.jpg']);
+  assert.equal(custom.transparent?.name, '透图.png');
+
+  // 多个命名透图仍然报错
+  await put('透明底.png', 'second custom');
+  await assert.rejects(() => readLocalPublishImages(root, item, { isTransparent }), /多张透图/);
+});

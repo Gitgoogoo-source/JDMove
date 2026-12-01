@@ -619,3 +619,113 @@ test('衣物清洁（奥妙 4486432/100013394723/100010303399/100005094434）：
   assert.equal(byTitle(podsRev.skuAttrs, '功效').value, '去污/去渍、除菌、除螨');
   assert.ok(podsRev.warnings.some((w) => /销售单位按推断填写：盒/.test(w)));
 });
+
+test('女性护理（七度空间 16800 卫生巾 / 21489 日安裤）：包数、销售单位、M-L 尺码与适用体重完整匹配', () => {
+  const byTitle = (list, title) => list.find((a) => a.title === title);
+  const dayPadTpl = findCatalogTemplate(catalog, ['16750', '16754', '16800', '27488']);
+  const setPadTpl = findCatalogTemplate(catalog, ['16750', '16754', '16800', '31215']);
+  const pantsTpl = findCatalogTemplate(catalog, ['16750', '16754', '21489', '44178']);
+  const base = {
+    brand: { id: 14108, name: '七度空间（SPACE 7）' },
+    mainImages: [IMG],
+    detailImages: [IMG],
+    upc: '6903244378970',
+  };
+
+  // 100299863763：包装清单 1包 -> 销售单位按包装规格推断为“包”（不落回“片”），全属性齐全
+  const singlePack = buildReview({
+    product: {
+      ...base,
+      skuId: '100299863763',
+      title: '七度空间天山绒棉系列极薄纯棉夜用卫生巾290mm*5片',
+      leafCategory: '日用卫生巾',
+      packList: '卫生巾*1包',
+      params: [
+        { name: '卫生安全等级', value: '标准级' }, { name: '香型', value: '无香型' },
+        { name: '材质', value: '棉' }, { name: '厚度', value: '极薄' },
+        { name: '保质期', value: '1095天' }, { name: '包装规格', value: '1包' },
+      ],
+      variants: [{ skuId: '100299863763', values: { 规格: '纯棉 290mm 5片 【敏肌适用】' } }],
+      vc: { cateIds: ['16750', '16754', '16800', '27488'], brandId: 14108, model: 'QRD6205', lengthMm: 126, widthMm: 96, heightMm: 26, weightKg: 0.06 },
+    },
+    edits: PRICES,
+    settings,
+    template: dayPadTpl,
+  });
+  assert.equal(singlePack.ready, true, JSON.stringify(singlePack.issues));
+  assert.equal(byTitle(singlePack.skuAttrs, '包数').value, '1包');
+  assert.equal(byTitle(singlePack.skuAttrs, '尺寸').value, '290mm');
+  assert.ok(singlePack.warnings.some((w) => /销售单位按推断填写：包/.test(w)));
+
+  // 100244864225：包装清单“卫生巾1箱”补出包装规格 1箱 -> 销售单位为“箱”，包数取标题 10包
+  const boxPack = buildReview({
+    product: {
+      ...base,
+      skuId: '100244864225',
+      title: '七度空间优雅棉柔日用卫生巾245mm5片10包【新国标认证】',
+      leafCategory: '日用卫生巾',
+      packList: '卫生巾1箱',
+      params: [
+        { name: '厚度', value: '超薄' }, { name: '材质', value: '棉柔' },
+        { name: '卫生安全等级', value: '标准级' }, { name: '保质期', value: '1095天' },
+        { name: '包装规格', value: '1箱' },
+      ],
+      variants: [{ skuId: '100244864225', values: { 规格: '棉柔 245mm 50片 【透气干爽】' } }],
+      vc: { cateIds: ['16750', '16754', '16800', '27488'], brandId: 14108, model: '10QUC8105', lengthMm: 216, widthMm: 188, heightMm: 114, weightKg: 0.54 },
+    },
+    edits: PRICES,
+    settings,
+    template: dayPadTpl,
+  });
+  assert.equal(boxPack.ready, true, JSON.stringify(boxPack.issues));
+  assert.equal(byTitle(boxPack.skuAttrs, '包数').value, '10包');
+  assert.equal(byTitle(boxPack.skuAttrs, '总片数').value, '50片');
+  assert.ok(boxPack.warnings.some((w) => /销售单位按推断填写：箱/.test(w)));
+
+  // 100016285230：卫生巾套装源页未标明包数，不拿 1箱 错当 1包，检查表明确标缺“包数”
+  const padSet = buildReview({
+    product: {
+      ...base,
+      skuId: '100016285230',
+      title: '七度空间少女超薄100%纯棉透气卫生巾日夜用姨妈巾组合48片【新国标认证】',
+      leafCategory: '卫生巾套装',
+      packList: '卫生巾*1箱',
+      params: [
+        { name: '材质', value: '棉' }, { name: '类别', value: '日夜组合' },
+        { name: '香型', value: '无香型' }, { name: '卫生安全等级', value: '标准级' },
+        { name: '保质期', value: '1095天' }, { name: '包装规格', value: '1箱' },
+      ],
+      variants: [{ skuId: '100016285230', values: { 规格: '【100%纯棉】少女日夜用组套48片' } }],
+      vc: { cateIds: ['16750', '16754', '16800', '31215'], brandId: 14108, model: '卫生巾', lengthMm: 286, widthMm: 208, heightMm: 110, weightKg: 0.59 },
+    },
+    edits: PRICES,
+    settings,
+    template: setPadTpl,
+  });
+  assert.deepEqual(padSet.problems, ['包数']);
+
+  // 100265996917 日安裤：支持 L / M-L 尺码与 66条->66片
+  const pants = buildReview({
+    product: {
+      ...base,
+      upc: '',
+      skuId: '100265996917',
+      title: '七度空间小暖心东方棉日安裤L码66片装【新国标认证】',
+      leafCategory: '日安裤',
+      packList: '日安裤',
+      params: [
+        { name: '尺码', value: 'M-L' }, { name: '材质', value: '棉柔' },
+        { name: '产地', value: '中国大陆' }, { name: '卫生安全等级', value: '标准级' },
+        { name: '适用体重', value: '100-140斤' },
+      ],
+      variants: [{ skuId: '100265996917', values: { 规格: 'L 66条 100-140斤 【温养调经】' } }],
+      vc: { cateIds: ['16750', '16754', '21489', '44178'], brandId: 14108, model: '33QKND8902(L)', lengthMm: 180, widthMm: 162, heightMm: 40, weightKg: 1 },
+    },
+    edits: PRICES,
+    settings,
+    template: pantsTpl,
+  });
+  assert.equal(pants.ready, true, JSON.stringify(pants.issues));
+  assert.equal(byTitle(pants.skuAttrs, '尺码').value, 'M-L');
+  assert.equal(byTitle(pants.skuAttrs, '总片数').value, '66片');
+});
