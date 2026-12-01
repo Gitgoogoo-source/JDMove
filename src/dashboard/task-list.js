@@ -79,6 +79,7 @@ export function createTaskList() {
   const table = $('#itemsTable');
   const uncollected = $('#rows');
   const checkAll = $('#checkAll');
+  const selectedCount = $('#selectedCount');
   const expandAll = $('#expandAllBrands');
   const collapseAll = $('#collapseAllBrands');
   const expanded = new Set();
@@ -102,6 +103,7 @@ export function createTaskList() {
       function updateCheckAll() {
         const checked = items.filter((item) => selected.has(item.id)).length;
         updateCheckbox(checkAll, checked, items.length);
+        selectedCount.textContent = `已勾选 ${selected.size} 件`;
       }
 
       function renderItem(item, onCheck) {

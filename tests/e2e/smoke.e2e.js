@@ -117,6 +117,72 @@ test('添加链接后自动勾选本次提交的商品', async () => {
   }
 });
 
+test('按链接批量勾选已有商品并替换原先的勾选', async () => {
+  const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
+  const prefix = Date.now();
+  const ids = Array.from({ length: 5 }, (_, i) => `${prefix}${i}`);
+  const [first, second, previous, unrelated, missing] = ids;
+  const brand = `测试品牌${prefix}`;
+  const row = (id) => page.locator(`#itemsTable tr[data-id="${id}"]`);
+  const check = (id) => row(id).getByRole('checkbox');
+  const filter = page.locator('#filter');
+  const open = page.getByRole('button', { name: '按链接勾选', exact: true });
+  const dialog = page.getByRole('dialog', { name: '按链接勾选商品' });
+  const area = dialog.getByRole('textbox');
+  const preview = dialog.getByRole('status');
+  const apply = dialog.getByRole('button', { name: '勾选商品', exact: true });
+
+  try {
+    await page.evaluate(async ({ existing, second, brand }) => {
+      const { itemRepo } = await import('/src/lib/chrome-env.js');
+      await itemRepo.addTasks(existing);
+      await itemRepo.update(second, { status: 'collected', product: { title: '已采集商品', brand: { name: brand } } });
+    }, { existing: [first, second, previous, unrelated], second, brand });
+    await filter.selectOption('pending');
+    await check(previous).check();
+    await open.click();
+    await area.fill(`${unrelated}\nhttps://otherjd.com/${unrelated}.html`);
+    assert.equal(await preview.textContent(), '未识别到京东商品链接。');
+    await apply.click();
+    assert.equal(await dialog.isVisible(), true);
+    await area.fill(`https://item.jd.com/${missing}.html`);
+    assert.equal(await preview.textContent(), '匹配 0 件商品，任务列表里未找到 1 件');
+    await apply.click();
+    assert.equal(await dialog.isVisible(), true);
+    await dialog.getByRole('button', { name: '取消' }).click();
+    assert.equal(await check(previous).isChecked(), true);
+
+    await open.click();
+    const firstLink = `https://item.jd.com/${first}.html`;
+    await area.fill([
+      `${firstLink} https://item.m.jd.com/product/${second}.html?pvid=${unrelated}`,
+      `${firstLink}?from=test`,
+      `https://b2b.jd.com/goods/goods-detail/${missing}?buId=1`,
+    ].join('\n'));
+    assert.equal(await preview.textContent(), '匹配 2 件商品，任务列表里未找到 1 件');
+    await apply.click();
+    await dialog.waitFor({ state: 'hidden' });
+
+    assert.equal(await filter.inputValue(), 'all');
+    assert.equal(await page.locator('#selectedCount').textContent(), '已勾选 2 件');
+    assert.equal(await check(first).isChecked(), true);
+    assert.equal(await check(previous).isChecked(), false);
+    assert.equal(await check(unrelated).isChecked(), false);
+    assert.equal(await row(missing).count(), 0);
+    const group = page.getByRole('button', { name: new RegExp(`^${brand}`) });
+    assert.equal(await group.getAttribute('aria-expanded'), 'false');
+    assert.match(await group.textContent(), /已选 1 件$/);
+    await group.click();
+    assert.equal(await check(second).isChecked(), true);
+    assert.deepEqual(problems, []);
+  } finally {
+    await page.evaluate(async (ids) => {
+      const { itemRepo } = await import('/src/lib/chrome-env.js');
+      await itemRepo.remove(ids);
+    }, ids);
+  }
+});
+
 test('品牌组可折叠、整组选中并随商品勾选和状态筛选更新', async () => {
   const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
   const prefix = Date.now();

@@ -12,7 +12,7 @@ import { createPublishResult } from './publish-result.js';
 import { downloadBytes } from './download.js';
 import { rebaseEdits } from '../shared/vc-review.js';
 import { importEdit } from '../shared/vc-import.js';
-import { extractSkuIds, b2bItemUrls } from '../shared/url-utils.js';
+import { extractSkuIds, extractItemLinks, b2bItemUrls } from '../shared/url-utils.js';
 import { parseShopInput } from '../shared/shop-url.js';
 import { itemRepo, settingsRepo, throttleRepo, masterRepo } from '../lib/chrome-env.js';
 import { focusCollectTab } from '../lib/collector.js';
@@ -93,7 +93,7 @@ function renderState() {
   const el = $('#runState');
   el.textContent = st.running ? `${MODE_LABELS[st.mode] ?? ''}中：${st.currentId ?? ''}${st.stopRequested ? '（正在停止）' : ''}` : '空闲';
   el.classList.toggle('busy', st.running);
-  for (const id of ['btnCollect', 'btnRecollect', 'btnPublish', 'btnDelete', 'btnAdd', 'btnShop', 'btnUpload', 'btnSettings', 'btnImport', 'btnSaveLocal', 'btnStorage', 'btnVcImport']) {
+  for (const id of ['btnCollect', 'btnRecollect', 'btnPublish', 'btnDelete', 'btnSelectLinks', 'btnAdd', 'btnShop', 'btnUpload', 'btnSettings', 'btnImport', 'btnSaveLocal', 'btnStorage', 'btnVcImport']) {
     $(`#${id}`).disabled = st.running;
   }
   $('#btnStorage').textContent = storage.label();
@@ -165,16 +165,18 @@ async function handleRecollectSelected() {
   runner.collect(ids);
 }
 
+function selectTasks(ids) {
+  const requested = new Set(ids);
+  const filter = $('#filter');
+  if (filter.value !== 'all' && items.some((item) => requested.has(item.id) && item.status !== filter.value)) {
+    filter.value = 'all';
+  }
+  for (const id of requested) selected.add(id);
+}
+
 async function reload(selectIds = []) {
   [items, settings, throttle] = await Promise.all([itemRepo.findAll(), settingsRepo.get(), throttleRepo.get(), batchFlow.refresh()]);
-  if (selectIds.length) {
-    const requested = new Set(selectIds);
-    const filter = $('#filter');
-    if (filter.value !== 'all' && items.some((item) => requested.has(item.id) && item.status !== filter.value)) {
-      filter.value = 'all';
-    }
-  }
-  for (const id of selectIds) selected.add(id);
+  if (selectIds.length) selectTasks(selectIds);
   // 发布成功的商品会移出列表，刷新任务时清理已不在当前结果中的勾选。
   const visible = new Set(visibleItems().map((item) => item.id));
   for (const id of selected) {
@@ -213,6 +215,68 @@ async function handleAdd() {
   const res = await itemRepo.addTasks(skus, { urls: b2bItemUrls(area.value) });
   appendLog(addSummary(skus.length, res));
   await reload(skus);
+}
+
+function handleSelectLinks() {
+  const area = h('textarea', { rows: 8, required: true, autofocus: true, 'aria-describedby': 'selectLinksHelp' });
+  const feedback = h('div', { role: 'status' });
+
+  function showMatches() {
+    const requested = new Set(extractItemLinks(area.value).map(({ skuId }) => skuId));
+    const ids = items.filter((item) => requested.has(item.id)).map((item) => item.id);
+    const missing = requested.size - ids.length;
+    const summary = `匹配 ${ids.length} 件商品${missing ? `，任务列表里未找到 ${missing} 件` : ''}`;
+    feedback.textContent = requested.size ? summary : '未识别到京东商品链接。';
+    return { ids, summary };
+  }
+
+  area.addEventListener('input', () => {
+    if (area.value.trim()) showMatches();
+    else feedback.textContent = '';
+  });
+
+  const dialog = h(
+    'dialog',
+    { 'aria-labelledby': 'selectLinksTitle' },
+    h(
+      'form',
+      {
+        method: 'dialog',
+        onsubmit: (event) => {
+          if (event.submitter?.value !== 'select') return;
+          const { ids, summary } = showMatches();
+          if (!ids.length) {
+            event.preventDefault();
+            return;
+          }
+          selected.clear();
+          selectTasks(ids);
+          render();
+          appendLog(`按链接勾选商品，${summary}`);
+        },
+      },
+      h('div', { id: 'selectLinksTitle', class: 'dlg-head' }, '按链接勾选商品'),
+      h(
+        'div',
+        { class: 'dlg-body' },
+        h(
+          'label',
+          { class: 'field' },
+          h('span', {}, '京东商品链接'),
+          area,
+          h('small', { id: 'selectLinksHelp' }, '用换行或空格分隔链接。勾选本次匹配的任务时会替换当前勾选。'),
+        ),
+        feedback,
+      ),
+      h(
+        'div',
+        { class: 'dlg-foot' },
+        h('button', { value: 'cancel', formnovalidate: true }, '取消'),
+        h('button', { value: 'select', class: 'primary' }, '勾选商品'),
+      ),
+    ),
+  );
+  return openDialog(dialog);
 }
 
 async function handleShop() {
@@ -427,6 +491,7 @@ function bind() {
     if (file) handleImport(file);
   });
   $('#btnAdd').addEventListener('click', handleAdd);
+  $('#btnSelectLinks').addEventListener('click', handleSelectLinks);
   $('#btnShop').addEventListener('click', handleShop);
   $('#btnUpload').addEventListener('click', () => batchFlow.handleUpload());
   $('#btnSettings').addEventListener('click', handleSettings);

@@ -1,7 +1,7 @@
 // 京东链接 / 图片地址相关工具（纯函数）
 
 // 文本里的京东链接（可以没有协议头）；遇到空白、引号或中文标点就结束
-const JD_LINK_RE = /(?:https?:)?(?:\/\/)?(?:[\w-]+\.)*(?:jd\.com|jd\.hk|jingdonghealth\.cn)(?:[/?#][^\s<>"'，。；！？、（）【】]*)?/gi;
+const JD_LINK_RE = /(?<![\w.-])(?:https?:)?(?:\/\/)?(?:[\w-]+\.)*(?:jd\.com|jd\.hk|jingdonghealth\.cn)(?:[/?#][^\s<>"'，。；！？、（）【】]*)?/gi;
 /**
  * 京东商品详情页的域名（2026-11 实测）：全球购商品从 item.jd.com 跳到 npcitem.jd.hk，
  * 京东大药房/京东健康跳到 item.jingdonghealth.cn，页面程序和 item.jd.com 相同。
