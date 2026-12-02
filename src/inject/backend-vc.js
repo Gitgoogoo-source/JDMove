@@ -266,7 +266,9 @@
 
   // ---------- 本地校验 ----------
   // 校验结果里的键不一定是字段名（图片信息识别报在 recProduct 上）
-  const ERROR_TITLES = { recProduct: '图片信息识别' };
+  const QUALIFICATION_FIELD = 'quaInfoList';
+  const QUALIFICATION_TITLE = '商品资质';
+  const ERROR_TITLES = { recProduct: '图片信息识别', [QUALIFICATION_FIELD]: QUALIFICATION_TITLE };
 
   function formErrors(api, e) {
     const entries = e && typeof e === 'object' ? Object.entries(e) : [['表单', e]];
@@ -278,8 +280,31 @@
     });
   }
 
-  /** 只跑页面表单的本地校验（不提交），返回每个字段的错误；“图片识别过没有”本地校验查不到，单独补上 */
-  async function vcValidate() {
+  // “商品资质”有独立的组件校验。婴童洗发沐浴类目的 SKU 备案编号已填写时，
+  // 普通表单校验仍可能漏掉这一层的资质文件和到期日期。
+  async function qualificationError(api) {
+    if (!api.fields().includes(QUALIFICATION_FIELD) || api.getRule(QUALIFICATION_FIELD)?.type !== 'ShopQualification') return '';
+    const component = api.el(QUALIFICATION_FIELD);
+    const validator = component?.$?.exposed ?? component;
+    if (typeof validator?.validateHandle !== 'function') return '';
+    try {
+      await validator.validateHandle();
+      return '';
+    } catch (error) {
+      return String(error?.message || error || `请核对${QUALIFICATION_TITLE}`);
+    }
+  }
+
+  function openQualificationDrawer() {
+    if (qsa(`[ui-test-id="${QUALIFICATION_FIELD}-dialog-sure-btn"]`).some(visible)) return;
+    const input = qsa(`input[ui-test-id="${QUALIFICATION_FIELD}-input"]`).find((el) => visible(el) && !el.disabled);
+    if (!input) return;
+    input.scrollIntoView({ block: 'center' });
+    input.click();
+  }
+
+  /** 只跑页面的本地校验。图片识别和商品资质要用各自的组件检查。 */
+  async function vcValidate({ openQualification = false } = {}) {
     const api = B.getFApi();
     let errors = [];
     try {
@@ -291,6 +316,13 @@
     const recTitle = ERROR_TITLES.recProduct;
     if (rec && rec.images && !rec.recognized && !errors.some((x) => x.startsWith(`${recTitle}：`))) {
       errors = [...errors, `${recTitle}：${NOT_RECOGNIZED_MSG}`];
+    }
+    const qualification = await qualificationError(api);
+    if (qualification) {
+      const prefix = `${QUALIFICATION_TITLE}：`;
+      const otherErrors = errors.filter((x) => !x.startsWith(prefix));
+      if (openQualification && !otherErrors.length) openQualificationDrawer();
+      return { ok: false, errors: [...otherErrors, `${prefix}${qualification}`], qualification };
     }
     return { ok: errors.length === 0, errors };
   }

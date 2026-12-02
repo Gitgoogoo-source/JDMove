@@ -360,6 +360,21 @@ test('publishVcItem: 页面本地校验没通过时不提交，保留页面并�
   assert.ok(!page.methods().includes('runAction'));
 });
 
+test('publishVcItem: SKU备案号写入后缺少商品资质，保留已填页面供补资料', async () => {
+  const page = vcPage({
+    vcValidate: { ok: false, errors: ['商品资质：请填写非特化妆品备案'], qualification: '请填写非特化妆品备案' },
+  });
+  installFakeChrome({ backend: page.backend });
+  const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /商品资质：请填写非特化妆品备案.*上传所需资质文件.*到期日期/);
+  assert.ok(res.tabId);
+  const validation = page.calls.findIndex((c) => c.method === 'vcValidate');
+  assert.ok(page.methods().indexOf('vcFillSkuAttrs') < validation);
+  assert.deepEqual(page.calls[validation].args, [{ openQualification: true }]);
+  assert.ok(!page.methods().includes('runAction'));
+});
+
 test('publishVcItem: 图片信息识别没完成时标为需处理，不再往下填，保留页面', async () => {
   const page = vcPage({ vcRecognize: { ok: false, errors: ['识别没有成功', '系统繁忙'] } });
   installFakeChrome({ backend: page.backend });

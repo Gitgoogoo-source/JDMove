@@ -413,8 +413,12 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
 
     const filled = await fillVcForm(tab.id, plan, settings, log, ctx);
     if (filled.stop) return { ...filled.stop, target, tabId: tab.id };
-    const check = await callVcBackend(tab.id, 'vcValidate');
+    const check = await callVcBackend(tab.id, 'vcValidate', { openQualification: true });
     ctx.timer.lap('页面校验');
+    if (check?.qualification) {
+      const message = `${check.errors.join('；')}。请在当前京麦发布页「基本信息 → 商品资质」上传所需资质文件、填写到期日期，点击「确定」后继续。`;
+      return { status: 'need_action', message, target, tabId: tab.id };
+    }
     if (!check?.ok) return { status: 'failed', message: `页面校验没通过：${(check?.errors ?? []).join('；')}`, target, tabId: tab.id };
     const payload = await checkPayload(tab.id, plan, log);
     if (payload.stop) return { ...payload.stop, target, tabId: tab.id };
