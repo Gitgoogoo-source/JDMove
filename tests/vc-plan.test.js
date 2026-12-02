@@ -242,6 +242,33 @@ test('buildVcPublishPlan: SKU 商品名称 = 标题 + 标题里没有的规格�
   assert.ok(weightedLength(plan.sku.name) <= 60, `${plan.sku.name} ${weightedLength(plan.sku.name)}`);
 });
 
+test('七度空间 100037843833：限长后 SKU 商品名称仍含所选尺码、数量、体重和 ° 符号', () => {
+  const skuId = '100037843833';
+  const title = '萌睡安心裤超薄超长安睡裤夜用裤型卫生巾M-L码4片';
+  const p = {
+    ...product(), skuId, title: `七度空间${title}【新国标认证】`, brand: { name: '七度空间（SPACE 7）' },
+    vc: { ...product().vc, titleNoBrand: title },
+    variants: [{ skuId, values: { 规格: 'M-L 4条 80-120斤 360°防漏' } }],
+  };
+  const plan = buildVcPublishPlan({ product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [] }, localImages });
+  assert.equal(plan.title, title);
+  assert.match(plan.sku.name, /^萌睡安心裤.*M-L.*4条.*80-120斤.*360°防漏$/);
+  assert.ok(weightedLength(plan.sku.name) <= 60);
+  assert.deepEqual(plan.blockers, []);
+});
+
+test('发布计划优先使用京麦实时的计数模式，保留手填原文', () => {
+  const title = '标题'.repeat(20);
+  const edits = { title, vc: PRICES };
+  const input = { product: product(), edits, settings: settings(), localImages };
+  assert.ok(vcPreflight(input).blockers.some((message) => /商品标题.*实际 80.*超出 20/.test(message)));
+  const rules = { title: { maxLength: 60, distZhChar: false }, skuName: { maxLength: 70, distZhChar: false } };
+  const plan = buildVcPublishPlan({ ...input, schema: { attrs: [], titleRules: rules } });
+  assert.equal(plan.title, title);
+  assert.ok(plan.sku.name.startsWith(title));
+  assert.deepEqual(plan.blockers, []);
+});
+
 test('buildVcPublishPlan: 没填 ERP 时沿用页面默认值并提醒；采购价不低于京东价时提醒毛利为负', () => {
   const plan = buildVcPublishPlan({ product: product(), edits: { vc: { ...PRICES, costPrice: 70 } }, settings: settings(), schema: SCHEMA });
   assert.deepEqual(plan.erp, { buyer: '', saler: '' });

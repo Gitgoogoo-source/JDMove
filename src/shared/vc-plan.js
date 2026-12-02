@@ -1,7 +1,7 @@
 // VC 自营发布的填写计划（纯函数）。字段和规则来自 2026-11 在 wares-jdm.jd.com/vcProductPublish 上的走查：
 // 品牌在类目页选定、标题不含品牌（前缀由页面加）、市场价/京东价/采购价/采购员/销售员手动填写、
 // 包装长宽高和毛重必填、SKU 表只有商品名称/规格/SKU属性/条形码（没有价格库存列）
-import { cleanTitle, truncateWeighted, weightedLength } from './title.js';
+import { cleanTitle, compactTitleSpaces, DEFAULT_VC_TITLE_RULE, titleLengthError, truncateWeighted, weightedLength } from './title.js';
 import { buildPropPlan, convertInputValue, findSourceValue } from './attr-mapping.js';
 import { matchCategoryMap } from './category-pick.js';
 import { parseAttrDefaults } from './settings.js';
@@ -13,12 +13,10 @@ import { vcFormEntries, vcWeightKg } from './vc-form-values.js';
 import { ERP_LABELS, vcErpCodes } from './vc-erp.js';
 import { vcSourceFields } from './vc-source.js';
 import { skuQuantityFields } from './sku-quantity.js';
-import { vcTemplateAttrs, vcTemplateLimits, vcTemplateSkuAttrs } from './vc-templates.js';
+import { vcTemplateAttrs, vcTemplateLimits, vcTemplateSkuAttrs, vcTitleRules } from './vc-templates.js';
 
 export { vcWeightKg };
 
-const VC_TITLE_MAX = 60;
-const SKU_NAME_MAX = 60;
 // 5 个采集不到、需要手动填写的字段里的 3 个价格（采购员/销售员共用 ERP，单独处理）
 export const VC_PRICE_LABELS = { marketPrice: '市场价', jdPrice: '京东价', costPrice: '采购价' };
 const DIM_LABELS = { lengthMm: '长', widthMm: '宽', heightMm: '高', weightKg: '毛重' };
@@ -97,17 +95,19 @@ function stripBrand(text, brandName) {
 export const titleWithoutBrand = (raw, brandName) => stripBrand(String(raw ?? '').replace(PROMO_RE, ' '), brandName).trim();
 
 /**
- * VC 标题：去掉【】里的宣传语和品牌（页面自动加品牌前缀，标题里再写品牌会重复），再按设置清洗、截断到 60 字符
+ * VC 标题：去掉【】里的宣传语和品牌，按插件设置与京麦该字段的上限清洗、截断。
  * @param {string} raw
  * @param {string} brandName
  * @param {{removeWords?: string[], prefix?: string, suffix?: string, maxLength?: number}} titleOpts
+ * @param {{maxLength: number, distZhChar: boolean}} rule
  */
-export function vcTitle(raw, brandName, titleOpts = {}) {
-  const noPromo = String(raw ?? '').replace(PROMO_RE, ' ');
-  const noBrand = stripBrand(noPromo, brandName);
-  const maxLength = Math.min(titleOpts.maxLength ?? VC_TITLE_MAX, VC_TITLE_MAX);
-  return cleanTitle(noBrand, { ...titleOpts, maxLength });
+export function vcTitle(raw, brandName, titleOpts = {}, rule = DEFAULT_VC_TITLE_RULE) {
+  const maxLength = Math.min(titleOpts.maxLength ?? rule.maxLength, rule.maxLength);
+  return cleanTitle(titleWithoutBrand(raw, brandName), { ...titleOpts, maxLength, distZhChar: rule.distZhChar });
 }
+
+export const autoVcTitle = (product, titleOpts, rule) =>
+  vcTitle(product?.vc?.titleNoBrand || product?.title, product?.brand?.name, titleOpts, rule);
 
 /**
  * VC 发布页要的末级类目和品牌：类目按 手动指定 > 类目映射 > 源商品主数据；品牌按 编辑里的品牌ID > 源商品
@@ -185,10 +185,6 @@ function priceBlockers(prices) {
 
 const vcPrices = (edits) => Object.fromEntries(Object.keys(VC_PRICE_LABELS).map((k) => [k, positive(edits.vc?.[k])]));
 
-/** 标题：编辑里的优先；否则用京东给的无品牌商品名（没有时用完整标题）去品牌、清洗 */
-const planTitle = (product, edits, settings) =>
-  edits.title?.trim() || vcTitle(product?.vc?.titleNoBrand || product?.title, product?.brand?.name, settings.title);
-
 /** 价格、长宽高、毛重的格式和范围（缺项上面单独报，这里只报写进去页面也会拦的值）；limits：按类目的上下限（上架模板） */
 function formatBlockers(product, edits, limits) {
   const logistics = {
@@ -229,11 +225,16 @@ function templatePropBlockers(product, edits, settings, template) {
 /**
  * 打开发布页之前就能判断的缺项，缺了就不打开页面。有上架模板（templates/vc/）时，长宽高/毛重按模板里该类目的上下限检查，
  * 并按模板检查必填商品属性
- * @param {{product: object, edits?: object, settings: object, template?: object|null, localImages?: object|null}} input
- * @returns {{blockers: string[], transparentProblem: string}}
+ * @param {{product: object, edits?: object, settings: object, template?: object|null, schema?: object|null, localImages?: object|null}} input
  */
-export function vcPreflight({ product, edits = {}, settings, template = null, localImages = null }) {
-  const title = planTitle(product, edits, settings);
+export function vcPreflight({ product, edits = {}, settings, template = null, schema = null, localImages = null }) {
+  const titleRules = vcTitleRules(template, schema?.titleRules);
+  const title = edits.title?.trim() || autoVcTitle(product, settings.title, titleRules.title);
+  const titleError = titleLengthError(title, titleRules.title);
+  const specValues = specValuesOf(product);
+  const spec = parseSpecText(Object.values(specValues).join(' '));
+  const name = skuName(title, spec, titleRules.skuName);
+  const nameError = titleLengthError(name, titleRules.skuName);
   const { mainImageUrls } = publishImagePlan({ product, edits, settings, localImages });
   const folder = localImages?.dir ? `「${localImages.dir}」` : '该 SKU 的「主图」文件夹';
   const setup = localImages ? '' : '请先设置「存储位置」。';
@@ -241,7 +242,8 @@ export function vcPreflight({ product, edits = {}, settings, template = null, lo
     ? `无法检查该 SKU 的「主图」文件夹。${localImages.error}`
     : `${folder}中没有可用的透明底 PNG。${setup}请添加透图（默认文件名 ${DEFAULT_TRANSPARENT_PNG}）后再发布。`;
   const blockers = [
-    ...(title ? [] : ['缺少标题']),
+    ...(!title ? ['缺少标题'] : titleError ? [`商品标题${titleError}`] : []),
+    ...(nameError ? [`SKU 商品名称${nameError}`] : []),
     ...priceBlockers(vcPrices(edits)),
     ...(vcField(product, edits, 'model') ? [] : [`缺少型号（${modelHint(product)}）`]),
     ...(mainImageUrls.length ? [] : [localImages?.mainImageUrls ? '本地主图目录没有可用的白底图' : '缺少主图']),
@@ -250,7 +252,7 @@ export function vcPreflight({ product, edits = {}, settings, template = null, lo
     ...formatBlockers(product, edits, vcTemplateLimits(template)),
     ...templatePropBlockers(product, edits, settings, template),
   ];
-  return { blockers, transparentProblem };
+  return { blockers, transparentProblem, title, titleRules, sku: { name, nameError, spec, specValues } };
 }
 
 /** 单规格商品的销售规格键值（如 香型规格: 【99%高纯小苏打】美白清新120g），用于非结构化规格框精确填写 */
@@ -271,21 +273,26 @@ export function skuFlavorFromSpec(product, attrs) {
   return hits.size === 1 ? [...hits][0] : '';
 }
 
-/** 单规格商品的规格文本（采集时只保留了链接对应的规格）；规格按钮没采到时用主数据里的销售属性 */
-function specTextOf(product) {
-  const values = Object.values(specValuesOf(product));
-  return values.join(' ');
-}
-
 const squash = (s) => String(s).replace(/\s+/g, '');
 
-/** SKU 商品名称：标题 + 标题里还没有的规格内容；超长时截标题，保留规格 */
-function skuName(title, spec) {
-  const tokens = [spec.desc, ...spec.text.replace(PROMO_RE, ' ').replace(/[[\]]/g, ' ').split(/\s+/)].filter(Boolean);
-  const extra = [...new Set(tokens)].filter((t) => !squash(title).includes(squash(t))).join(' ');
-  if (!extra) return truncateWeighted(title, SKU_NAME_MAX);
-  const budget = SKU_NAME_MAX - weightedLength(` ${extra}`);
-  return budget > 0 ? `${truncateWeighted(title, budget).trim()} ${extra}` : truncateWeighted(extra, SKU_NAME_MAX);
+/** SKU 商品名称会略过标题里已有的规格，缩短标题后再补上被裁掉的规格。 */
+function skuName(title, spec, rule) {
+  const specParts = spec.text.replace(PROMO_RE, ' ').replace(/[[\]]/g, ' ').split(/\s+/);
+  const tokens = [...new Set([spec.desc, ...specParts].filter(Boolean))];
+  const { maxLength, distZhChar } = rule;
+  let base = title.replace(/\s+/g, ' ').trim();
+  for (;;) {
+    const normalized = squash(base);
+    const extra = tokens.filter((token) => !normalized.includes(squash(token))).join(' ');
+    const name = compactTitleSpaces([base, extra].filter(Boolean).join(' '), rule);
+    if (weightedLength(name, distZhChar) <= maxLength) return name;
+
+    const reserved = extra ? weightedLength(extra, distZhChar) + 1 : 0;
+    const shorter = truncateWeighted(base, maxLength - reserved, distZhChar).trimEnd();
+    // 规格占满上限时交给预检提示，避免裁断数量、尺码或组合规格。
+    if (!shorter) return name;
+    base = shorter;
+  }
 }
 
 /** 包装形式：编辑里改过的（发布前检查表 / 编辑弹窗的属性）优先，没改时用源商品参数 */
@@ -382,11 +389,11 @@ function planWarnings({ props, erp, prices, unit, upc, dangerGoods }) {
 }
 
 /**
- * @param {{product: object, edits?: object, settings: object, schema: {attrs?: object[]}, template?: object|null, localImages?: object|null}} input
+ * @param {{product: object, edits?: object, settings: object, schema: {attrs?: object[], titleRules?: object}, template?: object|null, localImages?: object|null}} input
  *   schema：发布页上读到的表单结构（属性以它为准）；template：上架模板（长宽高/毛重的上下限）
  */
 export function buildVcPublishPlan({ product, edits = {}, settings, schema, template = null, localImages = null }) {
-  const pre = vcPreflight({ product, edits, settings, template, localImages });
+  const pre = vcPreflight({ product, edits, settings, schema, template, localImages });
   const { attrDefaults, overrides, source, defaults } = propSource(product, edits, settings);
   const skuAttrs = vcTemplateSkuAttrs(template);
   const shelfInSku = skuAttrs.find((attr) => attr.title === '保质期' && attr.kind === 'numbers');
@@ -399,8 +406,8 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
     ...pre.blockers.filter((b) => !b.startsWith(PROP_BLOCKER_PREFIX)),
     ...(props.missingRequired.length ? [propBlocker(props.missingRequired)] : []),
   ];
-  const title = planTitle(product, edits, settings);
-  const spec = parseSpecText(specTextOf(product));
+  const { title, titleRules, sku } = pre;
+  const { spec } = sku;
   const totalBranches = (product?.params ?? []).find((p) => p?.name === '总支数')?.value;
   const skuAttrUnits = mergeFallbackUnits(quantitiesByUnit(spec.quantities), [product?.title, product?.packList, totalBranches]);
   const unit = settings.vc.saleUnit ? { unit: settings.vc.saleUnit, fromSettings: true } : inferSaleUnit(product, edits, spec);
@@ -427,6 +434,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
 
   return {
     title,
+    titleRules,
     model,
     erp,
     prices,
@@ -441,7 +449,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
       aiRecUrl: mainImageUrls[0] ?? null,
       local: Boolean(localImages?.mainImageUrls),
     },
-    sku: { name: skuName(title, spec), spec, specValues: specValuesOf(product), upc },
+    sku: { ...sku, upc },
     skuAttrValues,
     skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues, skuAttrUnits),
     // 清单已确定单件，包装单位未知时，用京麦当前行的标准产品匹配结果来补充。

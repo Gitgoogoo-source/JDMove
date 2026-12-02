@@ -2,16 +2,15 @@
 // 基本信息、价格与采销、包装物流、图片、商品属性、SKU属性——每一项发布时会填什么、从哪来、缺不缺。
 // 缺的在弹窗里补，存进商品的编辑内容（和「编辑」弹窗是同一份数据）。判断用发布流程同一套规则（vcTarget / buildVcPublishPlan），
 // 弹窗里“齐全”的商品，打开发布页之前的检查也会通过。商品匹配不到模板时可以自己选模板：选模板就是指定 VC 类目
-import { buildVcPublishPlan, defaultPackListing, DEFAULT_DIMS, vcCategory, vcTarget, vcTitle } from './vc-plan.js';
+import { autoVcTitle, buildVcPublishPlan, defaultPackListing, DEFAULT_DIMS, vcCategory, vcTarget } from './vc-plan.js';
 import { vcSourceFields } from './vc-source.js';
 import { decimalText, vcNumberRule } from './vc-form-values.js';
 import { ERP_FORMAT_HINT, isErpCode, ownErp, withErp } from './vc-erp.js';
 import { normalizeUpc, productUpc, UPC_LABEL } from './sku-attrs.js';
-import { weightedLength } from './title.js';
+import { titleLengthError } from './title.js';
 import { ATTR_KEY_PREFIX, attrProblem, reviewPropAttrs, reviewSkuAttrs, skuValueSources } from './vc-review-attrs.js';
-import { findCatalogTemplate, vcTemplateAttrs, vcTemplateCategory, vcTemplateFieldLimits, vcTemplateLabel, vcTemplateLeaves, vcTemplateSkuAttrs } from './vc-templates.js';
+import { findCatalogTemplate, vcTemplateAttrs, vcTemplateCategory, vcTemplateFieldLimits, vcTemplateLabel, vcTemplateLeaves, vcTemplateSkuAttrs, vcTitleRules } from './vc-templates.js';
 
-const TITLE_MAX = 60;
 // 没有类目（源商品没读到类目ID、也没选模板）时缺项里的名字：选了模板就有类目
 export const NO_CATEGORY = '上架模板（类目）';
 export const REVIEW_GROUPS = { basic: '基本信息', price: '价格与采销', logistics: '包装与物流' };
@@ -117,18 +116,18 @@ export function reviewValueError(key, raw, template = null, { typed = true } = {
   if (key === 'brandId') return /^\d+$/.test(text) && Number(text) > 0 ? '' : '品牌ID是数字';
   if (ERP_KEYS.includes(key)) return isErpCode(text) ? '' : ERP_FORMAT_HINT;
   if (key === 'upc') return normalizeUpc(text) ? '' : '不是有效的条形码（8~14 位数字，校验位要对）';
-  if (key === 'title') return weightedLength(text) > TITLE_MAX ? `超过 ${TITLE_MAX} 个字符（汉字算 2 个）` : '';
+  if (key === 'title') return titleLengthError(text, vcTitleRules(template).title);
   const max = baseMaxLength(template, def.field);
   return max && text.length > max ? `最多 ${max} 个字` : '';
 }
 
 /** 没自己填时发布用的值和来源；state：default 用了默认值 / warn 需要核对 */
-function autoValue(key, { product, settings }) {
+function autoValue(key, { product, settings, titleRule }) {
   const src = vcSourceFields(product);
   const scraped = (v, from = '采集') => (v ? { text: String(v), from } : { text: '' });
   switch (key) {
     case 'title':
-      return scraped(vcTitle(product?.vc?.titleNoBrand || product?.title, product?.brand?.name, settings.title), '按源标题生成');
+      return scraped(autoVcTitle(product, settings.title, titleRule), '按源标题生成');
     case 'brandId':
       return scraped(positive(product?.vc?.brandId) ?? positive(product?.brand?.id));
     case 'model':
@@ -261,7 +260,7 @@ export function buildReview({ product, edits = {}, settings, template = null, lo
   const propAttrs = vcTemplateAttrs(template);
   const plan = buildVcPublishPlan({ product, edits, settings, schema: { attrs: propAttrs }, template, localImages });
   const target = vcTarget({ product, edits, settings });
-  const ctx = { product, edits, settings, template, prices: plan.prices };
+  const ctx = { product, edits, settings, template, prices: plan.prices, titleRule: plan.titleRules.title };
   const fields = REVIEW_FIELDS.map((def) => fieldState(def, ctx));
   const props = reviewPropAttrs(propAttrs, plan.props.report, edits.attrOverrides);
   const skuAttrsOn = settings.publish.fillSkuAttrs !== false;
@@ -275,6 +274,7 @@ export function buildReview({ product, edits = {}, settings, template = null, lo
   const issues = uniqueIssues([
     ...(vcCategory(product, edits, settings) ? [] : [{ name: NO_CATEGORY, note: '' }]),
     ...fields.filter((f) => f.state === 'missing' || f.state === 'error').map((f) => issueOf(f.label, f)),
+    ...(plan.sku.nameError ? [{ name: 'SKU 商品名称', note: plan.sku.nameError }] : []),
     ...props.filter(attrProblem).map((a) => issueOf(a.title, a)),
     ...skuProblems.map((a) => issueOf(a.title, a)),
     ...images.problems.map((name) => ({ name, note: '' })),

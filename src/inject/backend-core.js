@@ -173,10 +173,40 @@
       }));
   }
 
-  function getFormSchema() {
+  const brandTitleRules = () => pinia()?.state?.value?.['publish-product']?.brandTitleRules;
+
+  function titleRule(maxLength, distZhChar) {
+    const rule = {};
+    if (Number.isInteger(Number(maxLength)) && Number(maxLength) > 0) rule.maxLength = Number(maxLength);
+    if (typeof distZhChar === 'boolean') rule.distZhChar = distZhChar;
+    return rule;
+  }
+
+  function getTitleRules(api) {
+    const title = api.getRule('productTitle');
+    const sku = api.getRule('skus')?.props?.skuTables?.flatMap((table) => table.children ?? [])
+      .find((column) => column.field === 'skuName');
+    const brand = brandTitleRules();
+    const titleMax = title?.validate?.find((v) => Number(v?.max) > 0)?.max;
+    const mode = brand?.distZhChar ?? title?.props?.distZhChar;
+    return {
+      title: titleRule(brand?.productNameLength || titleMax, mode),
+      skuName: titleRule(brand?.productNameLength || sku?.props?.rule?.maxText || sku?.props?.rule?.max, mode),
+    };
+  }
+
+  async function getFormSchema() {
     const api = getFApi();
     if (!api) return { ok: false, error: '发布页表单未就绪' };
-    const groups = (api.getRule('productProp').props || {}).template || [];
+    const fields = api.fields();
+    // 品牌和类目规则异步返回，优先读取两个标题校验器最终采用的上限和计数模式。
+    if (fields.includes('productTitle') && brandTitleRules()) {
+      await waitFor(() => {
+        const rule = brandTitleRules();
+        return Number(rule?.productNameLength) > 0 && typeof rule?.distZhChar === 'boolean';
+      }, { timeout: 2500, interval: 100 });
+    }
+    const groups = api.getRule('productProp')?.props?.template ?? [];
     const attrs = groups.flatMap((g) =>
       (g.children || []).map((c) => {
         const p = c.props || {};
@@ -194,7 +224,7 @@
         };
       }),
     );
-    return { ok: true, attrs, fields: api.fields() };
+    return { ok: true, attrs, fields, titleRules: getTitleRules(api) };
   }
 
   // ---------- 商品属性 ----------
@@ -211,9 +241,14 @@
     return qsa('.jd-form-item__error')
       .filter(visible)
       .map((err) => {
+        const message = textOf(err);
+        if (message.startsWith('标题总长度不能超过')) {
+          const label = err.closest('td') ? 'SKU 商品名称' : '商品标题';
+          return `${label}：${message}`;
+        }
         const fi = err.closest('.jd-form-item');
         const lab = fi && fi.querySelector('.jd-form-item__label');
-        return `${textOf(lab) || '字段'}：${textOf(err)}`;
+        return `${textOf(lab) || '字段'}：${message}`;
       });
   }
 
@@ -223,6 +258,7 @@
     getFApi,
     pinia,
     searchCategory,
+    getTitleRules,
     getFormSchema,
     setProps,
     collectErrors,

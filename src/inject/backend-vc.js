@@ -312,6 +312,9 @@
     } catch (e) {
       errors = formErrors(api, e);
     }
+    // SKU 商品名称由表格单元格独立校验，不一定包含在 fApi.validate() 的错误里。
+    const titleErrors = B.collectErrors?.().filter((e) => /^(?:SKU 商品名称|商品标题)：标题总长度不能超过/.test(e)) ?? [];
+    errors = [...new Set([...errors, ...titleErrors])];
     const rec = aiRecState(api);
     const recTitle = ERROR_TITLES.recProduct;
     if (rec && rec.images && !rec.recognized && !errors.some((x) => x.startsWith(`${recTitle}：`))) {

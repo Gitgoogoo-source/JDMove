@@ -51,19 +51,22 @@ function templateSelect(ctx, match, auto) {
  * 这一项在别处被改过（导入表格填了新值）时就不放回
  */
 function bindInput(input, key, ctx) {
-  const pending = ctx.invalid.get(key);
-  if (pending && pending.own === reviewOwnValue(ctx.getEdits(), key)) {
-    input.value = pending.text;
-    input.setCustomValidity(reviewValueError(key, pending.text, ctx.template()) || pending.error);
-  } else ctx.invalid.delete(key);
-  input.addEventListener('input', () => {
+  const validate = () => {
     const error = reviewValueError(key, input.value, ctx.template());
     input.setCustomValidity(error);
-    if (error) ctx.invalid.set(key, { text: input.value, error, own: reviewOwnValue(ctx.getEdits(), key) });
+    if (error) ctx.invalid.set(key, { text: input.value, own: reviewOwnValue(ctx.getEdits(), key) });
     else {
       ctx.invalid.delete(key);
       ctx.setEdits(applyReviewValue(ctx.getEdits(), key, input.value));
     }
+  };
+  const pending = ctx.invalid.get(key);
+  if (pending && pending.own === reviewOwnValue(ctx.getEdits(), key)) {
+    input.value = pending.text;
+    validate();
+  } else ctx.invalid.delete(key);
+  input.addEventListener('input', () => {
+    validate();
     ctx.refresh();
   });
 }

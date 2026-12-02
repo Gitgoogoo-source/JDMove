@@ -104,6 +104,30 @@ test('publishVcItem: 3 个价格没填时不打开发布页，标为需处理', 
   assert.ok(!fake.ops().includes('tabs.create'));
 });
 
+test('publishVcItem: 已保存的标题超长时直接拦下单条发布', async () => {
+  const page = vcPage();
+  const fake = installFakeChrome({ backend: page.backend });
+  const title = `${'a'.repeat(59)}°`;
+  const item = vcItem({ title, vc: PRICES });
+  const res = await publishVcItem(item, settings(), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /商品标题超过 60 个字符（实际 61，超出 1）/);
+  assert.equal(item.edits.title, title);
+  assert.ok(!fake.ops().includes('tabs.create'));
+});
+
+test('publishVcItem: 京麦实时标题规则更严格时，在填表和上传前拦下', async () => {
+  const titleRules = { title: { maxLength: 40, distZhChar: false }, skuName: { maxLength: 60, distZhChar: false } };
+  const page = vcPage({ getFormSchema: { ok: true, attrs: [], titleRules } });
+  installFakeChrome({ backend: page.backend });
+  const title = '薄'.repeat(12) + 'Q'.repeat(29);
+  const res = await publishVcItem(vcItem({ title, vc: PRICES }), settings(), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /商品标题超过 40 个字符（实际 41，超出 1）/);
+  assert.ok(page.methods().includes('getFormSchema'));
+  assert.ok(!page.methods().some((m) => ['vcSetFields', 'vcPutImages', 'runAction'].includes(m)));
+});
+
 test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按顺序填完；“只填写”时停在页面', async () => {
   const page = vcPage();
   const fake = installFakeChrome({ backend: page.backend });

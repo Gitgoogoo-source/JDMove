@@ -127,8 +127,19 @@ test('reviewValueError：价格小数位、按模板的长宽高范围、品牌I
   assert.match(reviewValueError('buyer', '张三'), /不能填姓名/);
   assert.match(reviewValueError('upc', '6901234567890'), /条形码/);
   assert.match(reviewValueError('title', '超'.repeat(31)), /超过 60/);
+  assert.equal(reviewValueError('title', '超'.repeat(50), read('34485.json')), '', '使用磨砂膏模板的 100 字符上限');
   assert.equal(reviewValueError('model', 'x'.repeat(101), wipes), '最多 100 个字');
   assert.equal(reviewValueError('lengthMm', ''), '');
+});
+
+test('规格导致 SKU 商品名称超长时，在发布前检查里显示原因并拦下', () => {
+  const product = tissue();
+  const spec = `${'尺寸'.repeat(14)}100ml×6盒`;
+  product.variants[0].values.规格 = spec;
+  const review = buildReview({ product, edits: PRICES, settings, localImages });
+  assert.match(review.issues.find((i) => i.name === 'SKU 商品名称')?.note ?? '', /超过 60 个字符（实际 \d+，超出 \d+）/);
+  assert.match(review.blockers.join('\n'), /SKU 商品名称超过 60/);
+  assert.equal(review.ready, false);
 });
 
 test('buildReview：齐全的商品打开发布页前的检查也通过；缺采购价和必填 SKU属性时列出来', () => {

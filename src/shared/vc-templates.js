@@ -1,6 +1,8 @@
 // VC 上架模板（templates/vc/）：每个三级类目一份发布页结构（基本信息字段及取值范围、商品属性、规格、SKU属性），
 // 由 src/inject/backend-vc-template.js 在发布页上读出。三级类目不是末级时（抽纸、卷纸），模板按其中一个四级类目录制，
 // 同一个三级类目下的四级类目共用，所以按类目ID查找时三级、四级ID都能找到。
+import { DEFAULT_VC_TITLE_RULE } from './title.js';
+
 export const VC_TEMPLATE_DIR = 'templates/vc';
 
 /**
@@ -27,6 +29,23 @@ export function vcTemplateFieldLimits(template, field) {
   const f = template?.baseFields?.find((x) => x.field === field);
   if (!f) return null;
   return { min: f.min, max: f.max, required: !!f.required };
+}
+
+function titleRule(recorded, live) {
+  const maxLength = [live?.maxLength, recorded?.maxLength, recorded?.max]
+    .map(Number).find((n) => Number.isInteger(n) && n > 0);
+  return {
+    maxLength: maxLength ?? DEFAULT_VC_TITLE_RULE.maxLength,
+    distZhChar: live?.distZhChar ?? recorded?.distZhChar ?? DEFAULT_VC_TITLE_RULE.distZhChar,
+  };
+}
+
+/** 优先用发布页实时规则。旧模板有长度却没有计数模式时，沿用京麦默认双字符模式。 */
+export function vcTitleRules(template, live) {
+  return {
+    title: titleRule(template?.baseFields?.find((f) => f.field === 'productTitle'), live?.title),
+    skuName: titleRule(template?.skuColumns?.find((f) => f.field === 'skuName'), live?.skuName),
+  };
 }
 
 // 发布页字段名 → vcFormEntries 的规则 key（带上下限、按类目不同的数字字段）

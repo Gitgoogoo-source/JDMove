@@ -192,16 +192,17 @@
     const prop = api.getRule('productProp');
     if (!skus || !prop) return { ok: false, error: '发布页上没有 SKU 表或商品属性' };
     const sku = skuTable(skus.props.skuTables);
+    const titleRules = NS.backend.getTitleRules?.(api);
     return {
       ok: true,
       template: {
         version: TEMPLATE_VERSION,
         publishCategoryId: pageCategoryId(),
         capturedAt: new Date().toISOString(),
-        baseFields: baseFields(api),
+        baseFields: baseFields(api).map((f) => f.field === 'productTitle' ? { ...f, ...titleRules?.title } : f),
         productProps: attrList(prop.props.template),
         saleSpec: saleSpec(skus.props.saleAttrComponentList),
-        skuColumns: sku.columns,
+        skuColumns: sku.columns.map((f) => f.field === 'skuName' ? { ...f, ...titleRules?.skuName } : f),
         skuProps: sku.skuProps,
       },
     };

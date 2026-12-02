@@ -79,6 +79,16 @@ test('导入：属性的下拉值存成选项原文；旧表的“属性:xx”�
   assert.equal(plan.updates[0].edits.attrOverrides.香型, '无香型');
 });
 
+test('导入发布标题：° 按京麦规则计 2，60 保留原文，61 的行提示超长', () => {
+  const atLimit = `${'a'.repeat(58)}°`;
+  const tooLong = `a${atLimit}`;
+  const rows = [['商品链接', '发布标题'], [TISSUE.url, atLimit], [WIPES.url, tooLong]];
+  const plan = planReviewImport(parseReviewSheet(rows).entries, ctx());
+  assert.deepEqual(plan.updates.map((u) => [u.id, u.edits.title]), [[TISSUE.id, atLimit]]);
+  assert.equal(plan.problems.length, 1);
+  assert.match(plan.problems[0].text, /商品标题.*超过 60 个字符（实际 61，超出 1）/);
+});
+
 test('planReviewImport：一行里有一个值不对整行不导入；模板里没有的属性忽略并提醒；不在弹窗里的商品、重复行报错', () => {
   const rows = [
     ['商品链接', '上架模板', '京东价', '包装长(mm)', '属性:是否消字号商品', '属性:层数'],

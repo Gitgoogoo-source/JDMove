@@ -125,7 +125,7 @@ export async function editItem(item, { onLog, settings }) {
       h(
         'div',
         { class: 'dlg-body' },
-        field('标题', title, '留空=按设置自动清洗源标题，并去掉品牌（VC 页面自动加品牌前缀）；上限 60 字符（汉字算 2）'),
+        field('商品标题', title, '留空时按设置生成标题，品牌由京麦添加。发布前按目标类目的规则检查长度。'),
         vc.node,
         field('UPC（商品条形码）', upc, '填到 SKU 表的“商品条形码”。留空=用采集到的条形码；采集不到时请手动填写（自营商品入仓需要条形码）'),
         cat.node,
