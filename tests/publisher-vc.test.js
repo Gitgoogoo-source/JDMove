@@ -74,7 +74,14 @@ function vcPage(overrides = {}) {
   const backend = (method, args) => {
     calls.push({ method, args });
     const reply = replies[method];
-    return (typeof reply === 'function' ? reply(args) : reply) ?? { ok: true };
+    const result = (typeof reply === 'function' ? reply(args) : reply) ?? { ok: true };
+    if (method !== 'vcPayloadCheck') return result;
+    return {
+      brandTitle: '维达',
+      title: calls.findLast((c) => c.method === 'vcSetFields')?.args[0].title,
+      skuNames: [calls.findLast((c) => c.method === 'vcSetSkuRow')?.args[0].name],
+      ...result,
+    };
   };
   return { calls, methods: () => calls.map((c) => c.method), backend };
 }
@@ -83,12 +90,13 @@ function vcPage(overrides = {}) {
  * 商品审核列表 / 落地页的假页面：按注入的函数分别返回。
  * records：组件数据（null = 读不到组件，退回读文字）；texts：每行文字；mark：sessionStorage 里发布页存下的结果
  */
-function listPage({ records = null, texts = [], mark = null } = {}) {
+function listPage({ records = null, texts = [], mark = null, catalog = {} } = {}) {
   const at = (v) => (typeof v === 'function' ? v() : v);
   return ({ func, args }) => {
     if (func.name === 'readApplyRecordsInPage') return at(records);
     if (func.name === 'readApplyRowsInPage') return at(texts);
     if (func.name === 'readPublishMarkInPage') return mark && mark.nonce === undefined ? { ...mark, nonce: args[0] } : mark;
+    if (func.name === 'readCatalogNamesInPage') return typeof catalog === 'function' ? catalog(args[0]) : catalog;
     return undefined;
   };
 }
@@ -269,7 +277,10 @@ test('publishVcItem: 旧设置里的“提交并上架”也点“发布商品�
   const item = vcItem({ title: '棉韧抽纸 3层100抽*36包', vc: { ...PRICES, erpCode: 'xudezhi.6' } });
   const res = await publishVcItem(item, settings({ action: 'submit_on' }), (l) => lines.push(l), { imageMakers: makers });
   assert.equal(res.status, 'published', res.message);
-  assert.deepEqual(res.listing, { title: '棉韧抽纸 3层100抽*36包', brandTitle: '维达', prices: PRICES, upc: '6901236326411' });
+  assert.deepEqual(res.listing, {
+    title: '棉韧抽纸 3层100抽*36包', brandTitle: '维达', prices: PRICES, upc: '6901236326411',
+    requestedName: '棉韧抽纸 3层100抽*36包', expectedName: '维达棉韧抽纸 3层100抽*36包',
+  });
   const [action, opts] = page.calls.find((c) => c.method === 'runAction').args;
   assert.equal(action, 'vc_publish');
   assert.match(opts.nonce, /\S/, '带上这次发布的 nonce');
@@ -311,14 +322,31 @@ test('publishVcItem: 发布接口返回 [456] 时标为失败并带出页面原�
 
 test('publishVcItem: 发布成功时带回京东分配的 SKU 并写进日志', async () => {
   const page = vcPage({ runAction: { ok: true, messages: ['商品已发布（SKU 100200300401）'], errors: [], skuIds: ['100200300401'], productId: '10023456789', applyId: '5566778' } });
-  installFakeChrome({ backend: page.backend });
+  installFakeChrome({ backend: page.backend, page: listPage({ catalog: (skus) => {
+    assert.deepEqual(skus, ['100200300401']);
+    return { '100200300401': '维达京麦实际名称 36包', '100200300402': '同名商品' };
+  } }) });
   const lines = [];
   const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), (l) => lines.push(l), { imageMakers: makers });
   assert.equal(res.status, 'published');
   assert.deepEqual(res.skuIds, ['100200300401']);
   assert.equal(res.productId, '10023456789');
   assert.equal(res.applyId, '5566778');
+  assert.deepEqual(res.skuNames, { '100200300401': '维达京麦实际名称 36包' });
   assert.ok(lines.some((l) => /京东分配的 SKU：100200300401/.test(l)));
+});
+
+test('publishVcItem: 手填名称保留空格和后缀，提交数据被重写时在发布前拦下', async () => {
+  const name = '抽纸  36包【手填】';
+  const page = vcPage({ vcPayloadCheck: { skuNames: [name + ' 多余规格'] } });
+  installFakeChrome({ backend: page.backend });
+  const item = vcItem({ title: '维达' + name, vc: PRICES });
+  const res = await publishVcItem(item, settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(page.calls.find((c) => c.method === 'vcSetFields').args[0].title, name);
+  assert.equal(page.calls.find((c) => c.method === 'vcSetSkuRow').args[0].name, name);
+  assert.equal(res.status, 'need_action');
+  assert.match(res.message, /提交名称与手填名称不一致/);
+  assert.ok(!page.methods().includes('runAction'));
 });
 
 test('publishVcItem: 发布 → 点“发布商品”；接口没返回 SKU、商品审核列表里也找不到时仍算发布成功并提醒', async () => {

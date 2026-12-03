@@ -125,7 +125,7 @@ export async function editItem(item, { onLog, settings }) {
       h(
         'div',
         { class: 'dlg-body' },
-        field('商品标题', title, '留空时按设置生成标题，品牌由京麦添加。发布前按目标类目的规则检查长度。'),
+        field('商品标题', title, '手填名称同时用于商品标题和 SKU 商品名称。留空时自动生成，品牌由京麦添加。'),
         vc.node,
         field('UPC（商品条形码）', upc, '填到 SKU 表的“商品条形码”。留空=用采集到的条形码；采集不到时请手动填写（自营商品入仓需要条形码）'),
         cat.node,
@@ -146,8 +146,10 @@ export async function editItem(item, { onLog, settings }) {
   if (result !== 'save') return null;
 
   const c = cat.read();
+  const titleText = title.value.trim();
   const edits = {
-    title: title.value.trim() || undefined,
+    title: titleText || undefined,
+    titleProblem: !titleText || titleText === e.title ? e.titleProblem : undefined,
     // 旧版本填的品牌名（决定本地品牌文件夹）原样保留
     brandName: e.brandName,
     upc: normalizeUpc(upc.value) || undefined,

@@ -4,7 +4,8 @@ import { formatMasterTime } from './master-sheet.js';
 
 /**
  * 队列里每个商品的发布结果（queue.js 记下、随 onRunEnd 带出）
- * @typedef {{id: string, status: string, message: string, title: string, refUrl: string, skus: string[], name?: string}} PublishResult
+ * @typedef {{id: string, status: string, message: string, title: string, refUrl: string, skus: string[], name?: string,
+ *   nameChecks?: {id: string, sku: string, requested?: string, actual: string, pending: boolean}[]}} PublishResult
  *   status：发布流程返回的状态（published/filled/need_action/failed/throttle）；skus：京东分配的 SKU；name：上架名称（成功时）
  * @typedef {PublishResult & {statusText: string, reason: string}} ReportEntry
  * @typedef {{total: number, succeeded: ReportEntry[], failed: ReportEntry[]}} PublishReport

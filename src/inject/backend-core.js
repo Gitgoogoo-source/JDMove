@@ -200,10 +200,11 @@
     if (!api) return { ok: false, error: '发布页表单未就绪' };
     const fields = api.fields();
     // 品牌和类目规则异步返回，优先读取两个标题校验器最终采用的上限和计数模式。
-    if (fields.includes('productTitle') && brandTitleRules()) {
+    if (fields.includes('productTitle')) {
       await waitFor(() => {
         const rule = brandTitleRules();
-        return Number(rule?.productNameLength) > 0 && typeof rule?.distZhChar === 'boolean';
+        const name = api.getValue('productTitle')?.titleBrandName;
+        return typeof name === 'string' && (!rule || (Number(rule.productNameLength) > 0 && typeof rule.distZhChar === 'boolean'));
       }, { timeout: 2500, interval: 100 });
     }
     const groups = api.getRule('productProp')?.props?.template ?? [];
@@ -224,7 +225,8 @@
         };
       }),
     );
-    return { ok: true, attrs, fields, titleRules: getTitleRules(api) };
+    const brandTitle = api.getValue('productTitle')?.titleBrandName;
+    return { ok: true, attrs, fields, titleRules: getTitleRules(api), brandTitle: typeof brandTitle === 'string' ? brandTitle.trim() : undefined };
   }
 
   // ---------- 商品属性 ----------

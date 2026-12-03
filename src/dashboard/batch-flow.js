@@ -164,7 +164,7 @@ export function createBatchFlow({ runner, storage, onLog, onUploadStatus, reload
     await batchRepo.add(batch);
     onLog(`上架表 ${fileName}：${tracked.length} 个商品，新加入 ${res.added.length} 个，已在任务列表 ${res.existing.length} 个`);
     if (res.restored.length) onLog(`已恢复 ${res.restored.length} 个商品的本地采集记录`);
-    if (changed.length) onLog(`上架表：${changed.length} 个商品的价格 / 协议价 / ERP / 条形码 / 型号已写进「编辑」`);
+    if (changed.length) onLog(`上架表：已将 ${changed.length} 个商品的名称、价格、条形码等导入「编辑」`);
     await reload();
     const items = await itemRepo.findAll();
     const readyIds = new Set(items.filter((item) => item.product).map((item) => item.id));

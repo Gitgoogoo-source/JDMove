@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   MASTER_COLUMNS,
   MASTER_FILE_NAME,
+  MASTER_NAME_PENDING,
   formatMasterTime,
   listingName,
   masterRecords,
@@ -12,10 +13,12 @@ import {
   pickMasterSheet,
 } from '../src/shared/master-sheet.js';
 import { createMasterRepository, MASTER_KEY } from '../src/shared/master-store.js';
-import { appendMasterFile } from '../src/lib/master-file.js';
+import { appendMasterFile, readMasterName, updateMasterName } from '../src/lib/master-file.js';
+import { reconcileMasterNames } from '../src/lib/vc-catalog-names.js';
 import { itemBrand, UNKNOWN_BRAND } from '../src/shared/brand-folders.js';
 import { buildXlsx } from '../src/shared/xlsx-write.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
+import { readZipEntries, unzipEntry } from '../src/shared/zip.js';
 import { fakeDir } from './helpers/fake-fs.js';
 
 const HEADER = MASTER_COLUMNS.map((c) => c.header);
@@ -30,6 +33,70 @@ const item = (extra = {}) => ({
   ...extra,
 });
 const listing = { title: '棉韧抽纸 3层100抽*36包', brandTitle: '维达', prices: { marketPrice: 89.9, jdPrice: 69.9, costPrice: 50 }, upc: '6901236326411' };
+
+test('延迟核对：按申请单补齐 SKU，按后台名称更新同一行，旧的写入快照不会覆盖新状态', async () => {
+  const local = new Map();
+  const repo = createMasterRepository({ get: async (key) => local.get(key), set: async (key, value) => local.set(key, value) });
+  const dir = fakeDir();
+  const applyId = '91e6f8cb89364c9b9a1b0d1db7baa075';
+  const sku = '100461107374';
+  const name = '七度空间萌睡安心裤超薄超长安睡裤夜用裤型 M-L 4条 80-120斤 360°防漏';
+  const [initial] = masterRecords({ item: item(), res: { skuNames: {}, applyId, target: { categoryId: '44177' }, listing }, now: AT });
+  await repo.add([initial]);
+  assert.deepEqual(await repo.pending(), [], '未确认 SKU 前保存在插件里');
+  assert.equal((await repo.namesPending()).length, 1);
+  const lookupSku = async (record) => {
+    assert.equal(record.applyId, applyId);
+    assert.equal(record.categoryId, '44177');
+    return sku;
+  };
+  await reconcileMasterNames(repo, { lookupSku, lookupNames: async () => ({}) });
+  const placeholder = await repo.pending();
+  await appendMasterFile(dir, placeholder);
+  assert.equal(await readMasterName(dir, sku), MASTER_NAME_PENDING);
+  await repo.markWritten([initial.id], AT, placeholder);
+  await reconcileMasterNames(repo, { lookupNames: async (skus) => {
+    assert.deepEqual(skus, [sku]);
+    return { [sku]: name };
+  } });
+  await repo.markWritten([initial.id], AT, placeholder);
+  const verified = await repo.pending();
+  assert.equal(verified[0].id, initial.id);
+  assert.equal(verified[0].name, name);
+  const written = await appendMasterFile(dir, verified);
+  assert.deepEqual(written.updated, [initial.id]);
+  assert.equal(written.rows, 1);
+  assert.equal(await readMasterName(dir, sku), name);
+  assert.deepEqual(await repo.namesPending(), []);
+});
+
+test('历史名称校对：按 SKU 更新一个单元格，保留其他 Excel 部件和用户编辑', async () => {
+  const sku = '100349530881';
+  const oldName = '七度空间天山绒棉卫生巾极薄纯棉夜用透气姨妈巾290mm15片';
+  const name = '七度空间天山绒棉卫生巾极薄纯棉夜用透气姨妈巾290mm15 敏肌适用 天山棉';
+  const dir = fakeDir();
+  const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
+  file.data = buildXlsx([
+    { name: '上架总表', rows: [['商品编码sku', '商品上架名称', '备注'], [sku, oldName, '保留笔记']] },
+    { name: '对照', rows: [['用户的表']], hidden: true },
+  ]);
+  const before = readZipEntries(file.data);
+  assert.equal(await readMasterName(dir, sku), oldName);
+  await assert.rejects(updateMasterName(dir, { sku, previousName: '过期的值', name }), /名称已变化/);
+  assert.equal(await updateMasterName(dir, { sku, previousName: oldName, name }), true);
+  const after = readZipEntries(file.data);
+  const changed = [];
+  for (const [path, entry] of before) {
+    if (!Buffer.from(await unzipEntry(entry)).equals(Buffer.from(await unzipEntry(after.get(path))))) changed.push(path);
+  }
+  assert.deepEqual(changed, ['xl/worksheets/sheet1.xml']);
+  const xml = new TextDecoder();
+  const first = xml.decode(await unzipEntry(before.get(changed[0])));
+  const second = xml.decode(await unzipEntry(after.get(changed[0])));
+  assert.equal(second.replace(/<c r="B2"[^>]*>.*?<\/c>/, ''), first.replace(/<c r="B2"[^>]*>.*?<\/c>/, ''));
+  assert.equal(await readMasterName(dir, sku), name);
+  assert.equal(await updateMasterName(dir, { sku, previousName: oldName, name }), false);
+});
 
 test('总表的列：品牌、商品上架名称、市场价、京东价、采购价、协议价、商品编码sku、上架参考链接、69码、上架时间', () => {
   assert.deepEqual(HEADER, ['品牌', '商品上架名称', '市场价', '京东价', '采购价', '协议价', '商品编码sku', '上架参考链接', '69码', '上架时间']);

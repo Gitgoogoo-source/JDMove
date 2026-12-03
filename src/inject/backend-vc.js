@@ -155,7 +155,7 @@
 
   /**
    * @param {{fields: {field: string, label: string}[]}} input 插件写过的字段
-   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, error?: string}>}
+   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, title?: string, skuNames?: string[], error?: string}>}
    *   brandTitle：标题前面的品牌名；problems：插件写过、但提交数据里变成带小数数字的字段；floats：提交数据里所有带小数的数字（只提醒）
    */
   async function vcPayloadCheck({ fields = [] } = {}) {
@@ -174,10 +174,17 @@
       .map(({ field, label }) => [label, getPath(data, field)])
       .filter(([, v]) => typeof v === 'number' && !Number.isInteger(v))
       .map(([label, v]) => `${label}=${v}（数字）`);
-    return { ok: problems.length === 0, problems, floats: floatPaths(data), brandTitle: titleBrandName() };
+    return {
+      ok: problems.length === 0,
+      problems,
+      floats: floatPaths(data),
+      brandTitle: data?.productTitle?.titleBrandName ?? titleBrandName(),
+      title: data?.productTitle?.title,
+      skuNames: Array.isArray(data?.skus) ? data.skus.map((sku) => sku?.skuName ?? '') : [],
+    };
   }
 
-  /** 标题前面的品牌名（发布后商品审核列表里显示“品牌名+标题”，上架总表的商品上架名称按这个拼） */
+  /** 标题前面的品牌名，用于核对预览和匹配商品审核列表。 */
   function titleBrandName() {
     try {
       const value = B.getFApi().getValue('productTitle');

@@ -103,7 +103,8 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     }
     await masterRepo.add(records);
     const skus = records.map((r) => r.sku).filter(Boolean);
-    log(`结果：${res.message}；已记入上架总表（商品编码sku ${skus.length ? skus.join('、') : '没拿到，留空'}），已移出任务列表`);
+    const skuText = skus.length ? skus.join('、') : res.skuNames ? '待核对' : '没拿到，留空';
+    log(`结果：${res.message}；已记入上架总表（商品编码sku ${skuText}），已移出任务列表`);
     await itemRepo.finishPublished(item.id);
     return records;
   }
@@ -117,6 +118,8 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     refUrl: item.url ?? '',
     skus: records.map((r) => r.sku).filter(Boolean),
     name: records[0]?.name ?? '',
+    nameChecks: records.filter((r) => r.nameStatus === 'pending' || (r.expectedName && r.name !== r.expectedName))
+      .map((r) => ({ id: r.id, sku: r.sku, requested: r.requestedName, actual: r.name, pending: r.nameStatus === 'pending' })),
   });
 
   async function publishOne(item, settings) {

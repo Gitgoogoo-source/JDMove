@@ -96,6 +96,7 @@ function renderState() {
   $('#btnStorage').title = storage.title();
   $('#btnMaster').textContent = master.label();
   $('#btnMaster').title = master.title();
+  $('#btnCheckMasterName').disabled = st.running;
   $('#btnStop').disabled = !st.running;
   const banner = $('#pauseBanner');
   const cooling = st.running ? '' : cooldownNotice(throttle, Date.now());
@@ -470,6 +471,7 @@ function bind() {
   });
   $('#filter').addEventListener('change', render);
   $('#btnMaster').addEventListener('click', () => master.click());
+  $('#btnCheckMasterName').addEventListener('click', () => master.checkName());
   $('#btnListingTemplate').addEventListener('click', handleListingTemplate);
   $('#btnCollect').addEventListener('click', async () => {
     const ids = targetIds((i) => ['pending', 'failed'].includes(i.status) || (!i.product && i.status !== 'collecting'));
@@ -518,5 +520,8 @@ tidyOnOpen()
   .catch((e) => appendLog(`整理任务列表失败：${e.message}`))
   .finally(reload);
 storage.init();
-master.init();
-setInterval(renderState, COOLDOWN_REFRESH_MS);
+master.init().catch((e) => appendLog(`读取上架总表状态失败：${e.message}`));
+setInterval(() => {
+  renderState();
+  if (!runner.getState().running) master.retryNames();
+}, COOLDOWN_REFRESH_MS);

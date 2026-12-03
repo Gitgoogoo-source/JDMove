@@ -128,7 +128,7 @@ const textOf = async (entries, name, inflate) => {
   return entry ? new TextDecoder().decode(await unzipEntry(entry, inflate)) : '';
 };
 
-async function openWorkbook(bytes, inflate) {
+export async function openWorkbook(bytes, inflate) {
   const entries = readZipEntries(bytes);
   const names = [...entries.keys()];
   if (!names.some((n) => n.startsWith('xl/'))) throw new Error('压缩包里没有 Excel 工作表，请确认选的是 .xlsx 表格');
@@ -140,7 +140,7 @@ async function openWorkbook(bytes, inflate) {
     shared ??= parseSharedStrings(await textOf(entries, 'xl/sharedStrings.xml', inflate));
     return parseSheetRows(await textOf(entries, path, inflate), shared);
   };
-  return { sheets, readSheet };
+  return { entries, sheets, readSheet };
 }
 
 /**

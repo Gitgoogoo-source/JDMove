@@ -21,7 +21,7 @@ test('上架表模板：两张表（上架表、填写说明），上架表只�
   assert.deepEqual(spec.textColumns.map((i) => HEADER[i]), ['参考链接', '条形码(69码)', '型号', '采购员ERP', '销售员ERP']);
 });
 
-test('上架表模板：照着填的每一列都读得到（含协议价），商品名称当说明；填写说明表不算上架表', () => {
+test('上架表模板：导入发布名称和协议价，填写说明表不算上架表', () => {
   const sheets = listingTemplateSheets().map((s, i) =>
     i === 0
       ? {
@@ -38,8 +38,9 @@ test('上架表模板：照着填的每一列都读得到（含协议价），�
   assert.deepEqual(parsed.sheets, ['上架表']);
   assert.deepEqual(parsed.problems, []);
   assert.equal(parsed.links[0].label, '维达抽纸 36包');
-  assert.deepEqual(parsed.values[0].values, { marketPrice: 89.9, jdPrice: 69.9, costPrice: 50, agreementPrice: 55.5, upc: '6901236326411', model: 'V2833', buyer: 'xudezhi.6', saler: 'xudezhi.6' });
+  assert.deepEqual(parsed.values[0].values, { title: '维达抽纸 36包', marketPrice: 89.9, jdPrice: 69.9, costPrice: 50, agreementPrice: 55.5, upc: '6901236326411', model: 'V2833', buyer: 'xudezhi.6', saler: 'xudezhi.6' });
   const edits = listingEdit(parsed.values[0].values)({});
+  assert.equal(edits.title, '维达抽纸 36包');
   assert.equal(edits.vc.agreementPrice, 55.5);
 });
 

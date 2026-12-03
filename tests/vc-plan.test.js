@@ -269,6 +269,25 @@ test('发布计划优先使用京麦实时的计数模式，保留手填原文',
   assert.deepEqual(plan.blockers, []);
 });
 
+test('七度空间 100349530881：手填名称同时用于标题和 SKU，规格继续保留在独立字段', () => {
+  const skuId = '100145617738';
+  const name = '七度空间天山绒棉卫生巾极薄纯棉夜用透气姨妈巾290mm15片';
+  const p = {
+    ...product(), skuId, brand: { name: '七度空间（SPACE 7）' },
+    variants: [{ skuId, values: { 规格: '天山棉 290mm 15片 【敏肌适用】' } }],
+  };
+  const input = { product: p, edits: { title: name, vc: PRICES }, settings: settings(), schema: { attrs: [] }, localImages };
+  const plan = buildVcPublishPlan(input);
+  assert.equal(plan.requestedName, name);
+  assert.equal(plan.brandTitle + plan.title, name);
+  assert.equal(plan.sku.name, plan.title);
+  assert.equal(plan.sku.specValues.规格, '天山棉 290mm 15片 【敏肌适用】');
+  assert.deepEqual(plan.blockers, []);
+  const strict = buildVcPublishPlan({ ...input, schema: { attrs: [], brandTitle: '七度空间', titleRules: { skuName: { maxLength: 44 } } } });
+  assert.equal(strict.sku.name, plan.title);
+  assert.ok(strict.blockers.some((b) => /SKU 商品名称超过 44 个字符（实际 45，超出 1）/.test(b)));
+});
+
 test('buildVcPublishPlan: 没填 ERP 时沿用页面默认值并提醒；采购价不低于京东价时提醒毛利为负', () => {
   const plan = buildVcPublishPlan({ product: product(), edits: { vc: { ...PRICES, costPrice: 70 } }, settings: settings(), schema: SCHEMA });
   assert.deepEqual(plan.erp, { buyer: '', saler: '' });

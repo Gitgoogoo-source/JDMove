@@ -34,6 +34,7 @@ import {
 } from '../shared/apply-list.js';
 import { listingBrandTitle, listingName } from '../shared/master-sheet.js';
 import { itemBrand } from '../shared/brand-folders.js';
+import { lookupCatalogNames } from './vc-catalog-names.js';
 
 const LOGIN_MSG = '商家后台需要重新登录';
 const NOT_OPENED_MSG = 'VC 发布页没有打开：品牌可能没有授权，或类目不在账号的产品线里（可在「编辑」中指定类目ID和品牌ID）';
@@ -171,7 +172,7 @@ async function fillSku(tabId, plan, settings, log, timer) {
     const spec = await callVcBackend(tabId, 'vcFillSpec', { ...ctx, specValues: plan.sku.specValues, specText: plan.sku.spec.text });
     timer.lap('规格');
     if (spec?.confirmed) log(`规格：已填写 ${spec.filled.join('、')}`);
-    else log(`规格没有填好（${drawerNote(spec) || '抽屉没有关上'}），已跳过：单规格商品可以不填，商品名称里已带上规格`);
+    else log(`规格没有填好（${drawerNote(spec) || '抽屉没有关上'}），单规格商品跳过规格栏`);
   }
   const row = await callVcBackend(tabId, 'vcSetSkuRow', { name: plan.sku.name, upc: plan.sku.upc });
   timer.lap('SKU 商品名称/条形码');
@@ -220,6 +221,14 @@ async function checkPayload(tabId, plan, log) {
   if (res && res.ok === false && res.problems?.length) {
     return stop('failed', `这些字段在提交数据里是带小数的数字，保存会被拒收（[455]/[456]）：${res.problems.join('、')}`);
   }
+  if (plan.requestedName) {
+    if (typeof res?.title !== 'string' || !res.skuNames?.length) {
+      return stop('need_action', '京麦提交数据里读不到商品标题或 SKU 商品名称，请核对发布页');
+    }
+    if (res.title !== plan.title || res.skuNames.length !== 1 || res.skuNames[0] !== plan.sku.name || res.brandTitle !== plan.brandTitle) {
+      return stop('need_action', `京麦提交名称与手填名称不一致。预期「${plan.brandTitle}${plan.title}」，实际商品标题「${res.brandTitle || ''}${res.title}」，SKU 商品名称「${res.skuNames.join('、')}」`);
+    }
+  }
   return { brandTitle: res?.brandTitle || '' };
 }
 
@@ -264,7 +273,7 @@ async function skuFromApplyList(tabId, want, log, retryMs = APPLY_LIST_RETRY_MS)
       }
     }
     const why = want.applyId && last.byApplyId ? `申请单 ${want.applyId} 不在列表里` : '按商品名称和提交时间对不准（没有或有多个同名商品）';
-    log(`商品审核列表里没找到这个商品（${why}），上架总表里商品编码sku 留空，请到 VC 后台核对`);
+    log(`商品审核列表里没找到这个商品（${why}），商品编码和名称待核对`);
     return '';
   } catch (e) {
     log(`到商品审核列表找 SKU 失败：${e.message}`);
@@ -322,8 +331,27 @@ async function submitVc(tabId, landTimeoutMs) {
   return result;
 }
 
-/** 发布时实际填进页面的内容：写进上架总表（标题、品牌名、三个价格、条形码） */
-const listingOf = (plan, brandTitle) => ({ title: plan.title, brandTitle, prices: plan.prices, upc: plan.sku.upc || '' });
+/** 保留提交的标题供查找申请单，另保留用户原文供与后台比对。 */
+const listingOf = (plan, brandTitle) => ({
+  title: plan.title, brandTitle, prices: plan.prices, upc: plan.sku.upc || '',
+  ...(plan.requestedName ? { requestedName: plan.requestedName, expectedName: plan.brandTitle + plan.title } : {}),
+});
+
+async function publishedNames(tabId, outcome, log) {
+  let skuNames = {};
+  try {
+    skuNames = await lookupCatalogNames(outcome.skuIds, { tabId });
+  } catch (error) {
+    log(`查询京麦商品名称失败：${error.message}`);
+  }
+  for (const sku of outcome.skuIds) {
+    if (!skuNames[sku]) log(`SKU ${sku} 名称待核对，京麦同步后补写上架总表`);
+    else if (outcome.listing.expectedName && skuNames[sku] !== outcome.listing.expectedName) {
+      log(`SKU ${sku} 名称有差异，手填「${outcome.listing.requestedName}」，京麦「${skuNames[sku]}」`);
+    }
+  }
+  return { ...outcome, skuNames };
+}
 
 function submitOutcome(result, plan, target, tabId, log) {
   const throttle = !result?.ok && detectSaveThrottle({ responses: result?.saveResponses, messages: result?.messages, confirmText: result?.confirmText });
@@ -431,14 +459,18 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
     const result = await submitVc(tab.id, ctx.landTimeoutMs);
     ctx.timer.lap('发布商品');
     const listing = listingOf(plan, listingBrandTitle(payload.brandTitle, itemBrand(item)));
-    const outcome = { ...submitOutcome(result, plan, target, tab.id, log), listing };
-    if (outcome.status !== 'published' || outcome.skuIds.length) return outcome;
-    const taken = outcome.applyId ? new Set() : await takenSkusFor(ctx.takenSkus);
-    const want = { applyId: outcome.applyId, name: listingName(listing.brandTitle, listing.title), since, serverTime: outcome.serverTime, taken };
-    const sku = await skuFromApplyList(tab.id, want, log, ctx.applyRetryMs);
-    if (!sku) return outcome;
-    const ids = [outcome.applyId && `申请单 ${outcome.applyId}`, `SKU ${sku}`].filter(Boolean).join('，');
-    return { ...outcome, skuIds: [sku], message: `商品已发布（${ids}）` };
+    let outcome = { ...submitOutcome(result, plan, target, tab.id, log), listing };
+    if (outcome.status !== 'published') return outcome;
+    if (!outcome.skuIds.length) {
+      const taken = outcome.applyId ? new Set() : await takenSkusFor(ctx.takenSkus);
+      const want = { applyId: outcome.applyId, name: listing.expectedName || listingName(listing.brandTitle, listing.title), since, serverTime: outcome.serverTime, taken };
+      const sku = await skuFromApplyList(tab.id, want, log, ctx.applyRetryMs);
+      if (sku) {
+        const ids = [outcome.applyId && `申请单 ${outcome.applyId}`, `SKU ${sku}`].filter(Boolean).join('，');
+        outcome = { ...outcome, skuIds: [sku], message: `商品已发布（${ids}）` };
+      }
+    }
+    return await publishedNames(tab.id, outcome, log);
   } catch (e) {
     if (FRAME_REMOVED.test(e.message)) {
       if (submitting) return { status: 'need_action', message: '提交时发布页已离开，未确认结果。请先到商品审核列表核对', target, tabId: tab.id };

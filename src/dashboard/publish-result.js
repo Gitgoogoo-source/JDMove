@@ -4,7 +4,9 @@ import { h, openDialog } from './dom.js';
 import { downloadBytes } from './download.js';
 import { failureFileName, failureSheet, publishReport } from '../shared/publish-report.js';
 import { buildXlsx } from '../shared/xlsx-write.js';
-import { itemRepo } from '../lib/chrome-env.js';
+import { itemRepo, masterRepo } from '../lib/chrome-env.js';
+import { MASTER_NAME_PENDING } from '../shared/master-sheet.js';
+import { MASTER_KEY } from '../shared/master-store.js';
 
 const RESULT_DIR = '发布结果';
 const LIST_MAX = 200;
@@ -50,13 +52,35 @@ function failedBox(report, file, actions) {
 
 function succeededBox(report) {
   if (!report.succeeded.length) return null;
-  const line = (e) => `SKU ${e.id} → 京东商品编码 ${e.skus.length ? e.skus.join('、') : '（没拿到）'}  ${short(e.name || e.title)}`;
+  const line = (e) => h('div', {},
+    `SKU ${e.id} → 京东商品编码 ${e.skus.length ? e.skus.join('、') : '（待核对）'}  ${short(e.name || e.title)}`,
+    ...(e.nameChecks ?? []).map((check) => h('div', { class: 'muted' },
+      [check.sku && `SKU ${check.sku}`, check.requested && `手填名称「${check.requested}」`,
+        check.pending ? '名称待核对' : `京麦名称「${check.actual}」`].filter(Boolean).join(' · '))),
+  );
   return h(
     'details',
     { open: report.succeeded.length <= OPEN_SUCCESS_MAX },
-    h('summary', {}, `成功 ${report.succeeded.length} 个（已记入上架总表，已移出任务列表）`),
+    h('summary', {}, `成功 ${report.succeeded.length} 个（已移出任务列表）`),
     ...listBlock(report.succeeded, line, ''),
   );
+}
+
+function showVerifiedNames(report, records) {
+  const byId = new Map(records.filter((r) => r.nameStatus === 'verified').map((r) => [r.id, r]));
+  let changed = false;
+  for (const entry of report.succeeded) {
+    entry.nameChecks = (entry.nameChecks ?? []).flatMap((check) => {
+      const verified = check.pending && byId.get(check.id);
+      if (!verified) return [check];
+      changed = true;
+      if (!entry.skus.includes(verified.sku)) entry.skus = [...entry.skus, verified.sku];
+      if (entry.name === MASTER_NAME_PENDING) entry.name = verified.name;
+      return verified.expectedName && verified.expectedName !== verified.name
+        ? [{ ...check, sku: verified.sku, actual: verified.name, pending: false }] : [];
+    });
+  }
+  return changed;
 }
 
 /**
@@ -66,6 +90,7 @@ function succeededBox(report) {
 function showResultDialog({ report, info, master, file, actions }) {
   const note = runNote(info);
   const masterLine = master && master.state !== 'none' ? h('p', { class: master.state === 'written' ? '' : 'import-error' }, master.text) : null;
+  const succeeded = h('div', {}, succeededBox(report));
   const dialog = h(
     'dialog',
     { class: 'wide' },
@@ -80,12 +105,25 @@ function showResultDialog({ report, info, master, file, actions }) {
         note ? h('p', { class: 'import-error' }, note) : null,
         masterLine,
         failedBox(report, file, actions),
-        succeededBox(report),
+        succeeded,
       ),
       h('div', { class: 'dlg-foot' }, h('button', { value: 'close', class: 'primary' }, '知道了')),
     ),
   );
-  return openDialog(dialog);
+  const shown = openDialog(dialog);
+  if (!report.succeeded.some((entry) => entry.nameChecks?.some((check) => check.pending))) return shown;
+  const refresh = (records) => {
+    if (!dialog.open || !showVerifiedNames(report, records)) return;
+    const details = succeededBox(report);
+    details.open = succeeded.firstElementChild?.open ?? details.open;
+    succeeded.replaceChildren(details);
+  };
+  const onChanged = (changes, area) => {
+    if (area === 'local' && changes[MASTER_KEY]) refresh(changes[MASTER_KEY].newValue ?? []);
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  masterRepo.list().then(refresh).catch(() => {});
+  return shown.finally(() => chrome.storage.onChanged.removeListener(onChanged));
 }
 
 /**

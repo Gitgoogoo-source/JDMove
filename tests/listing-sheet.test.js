@@ -82,3 +82,21 @@ test('listingEdit：值写进编辑内容（价格/协议价/ERP/型号 → VC �
   const next = edit({ title: 'T', vc: { costPrice: 20 } });
   assert.deepEqual(next, { title: 'T', vc: { costPrice: 20, marketPrice: 39.9, jdPrice: 29.9, agreementPrice: 18.5, erpCode: 'a.b', model: 'X1' }, upc: '6924743915824' });
 });
+
+test('上架表名称按唯一参考 SKU 导入；跨表冲突保留行号，不影响可导入的价格', () => {
+  const header = ['商品名称', '参考链接', '京东价'];
+  const [a, b, c] = ['100145617738', '100037843833', '100000000001'];
+  const book = parseListingBook([
+    sheet([header, ['首选名称  290mm15片', '链接说明 ' + jd(a), ''], ['', jd(a), '20'], ['组合说明', jd(b) + ' ' + jd(c), '']], '第一批'),
+    sheet([header, ['其他名称', jd(a), '']], '第二批'),
+  ]);
+  assert.equal(book.links.find((link) => link.skuId === a).label, '链接说明');
+  assert.deepEqual(book.values.map((entry) => entry.skuId), [a]);
+  const conflicted = listingEdit(book.values[0].values)({});
+  assert.equal(conflicted.vc.jdPrice, 20);
+  assert.match(conflicted.titleProblem, /「第一批」第 2 行、「第二批」第 2 行/);
+  const single = parseListingBook([sheet([header, ['首选名称  290mm15片', jd(a), '']])]);
+  const corrected = listingEdit(single.values[0].values)(conflicted);
+  assert.equal(corrected.title, '首选名称  290mm15片');
+  assert.equal(corrected.titleProblem, undefined);
+});

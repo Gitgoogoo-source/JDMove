@@ -3,7 +3,7 @@
 // 一行里有一个值不对时，整行跳过并报告位置和原因。旧版单表和价格/ERP 表继续兼容。
 import { extractSkuIds } from './url-utils.js';
 import { parseSheetPrice } from './vc-form-values.js';
-import { VC_PRICE_LABELS } from './vc-plan.js';
+import { vcBrandTitle, VC_PRICE_LABELS } from './vc-plan.js';
 import { applyReviewValue, applyTemplateChoice, buildReview, currentChoice, reviewOwnValue, reviewTemplate, reviewValueError, REVIEW_FIELDS, templateChoices } from './vc-review.js';
 import { isExactQuantity, skuQuantityValue } from './sku-quantity.js';
 import { attrKey, pickOption } from './vc-review-attrs.js';
@@ -183,13 +183,13 @@ function templateChanged(catalog, match, text, choice) {
 }
 
 /** 价格支持表格里的货币格式，其他值按发布前检查弹窗的规则校验 */
-function readValue(key, raw, template) {
+function readValue(key, raw, template, brandTitle) {
   if (key in VC_PRICE_LABELS) {
     const res = parseSheetPrice(key, raw);
     return res.error ? { error: res.error } : { value: String(res.value) };
   }
   const label = REVIEW_FIELDS.find((f) => f.key === key).label;
-  const error = reviewValueError(key, raw, template);
+  const error = reviewValueError(key, raw, template, { brandTitle });
   return error ? { error: `${label}“${raw}”${error}` } : { value: raw };
 }
 
@@ -260,8 +260,9 @@ function applyRow(entry, item, edits, ctx) {
   }
   const { template } = reviewTemplate({ product: item.product, edits: next, settings: ctx.settings, catalog: ctx.catalog });
   const current = effectiveValues(item, next, template, ctx.settings);
+  const brandTitle = vcBrandTitle(item.product, next);
   for (const [key, raw] of Object.entries(entry.values)) {
-    next = applyCell({ key, raw, current: current.fields.get(key), exported: base?.values.get(key), read: () => readValue(key, raw, template), errors }, next);
+    next = applyCell({ key, raw, current: current.fields.get(key), exported: base?.values.get(key), read: () => readValue(key, raw, template, brandTitle), errors }, next);
   }
   const attrs = new Map();
   for (const attr of templateAttrs(template)) {
@@ -280,7 +281,7 @@ function applyRow(entry, item, edits, ctx) {
 
 const changedKeys = (before, after) =>
   [...REVIEW_FIELDS.map((f) => [f.key, f.label]), ...[...new Set([...Object.keys(before?.attrOverrides ?? {}), ...Object.keys(after?.attrOverrides ?? {})])].map((t) => [attrKey(t), t])]
-    .filter(([key]) => reviewOwnValue(before, key) !== reviewOwnValue(after, key))
+    .filter(([key]) => reviewOwnValue(before, key) !== reviewOwnValue(after, key) || (key === 'title' && before.titleProblem !== after.titleProblem))
     .map(([, label]) => label);
 
 /** 另一行的位置：同一张表写“第 n 行”，不同表写“表名 第 n 行” */

@@ -2,7 +2,7 @@
 // 基本信息、价格与采销、包装物流、图片、商品属性、SKU属性——每一项发布时会填什么、从哪来、缺不缺。
 // 缺的在弹窗里补，存进商品的编辑内容（和「编辑」弹窗是同一份数据）。判断用发布流程同一套规则（vcTarget / buildVcPublishPlan），
 // 弹窗里“齐全”的商品，打开发布页之前的检查也会通过。商品匹配不到模板时可以自己选模板：选模板就是指定 VC 类目
-import { autoVcTitle, buildVcPublishPlan, defaultPackListing, DEFAULT_DIMS, vcCategory, vcTarget } from './vc-plan.js';
+import { autoVcTitle, buildVcPublishPlan, defaultPackListing, DEFAULT_DIMS, vcCategory, vcManualTitle, vcTarget } from './vc-plan.js';
 import { vcSourceFields } from './vc-source.js';
 import { decimalText, vcNumberRule } from './vc-form-values.js';
 import { ERP_FORMAT_HINT, isErpCode, ownErp, withErp } from './vc-erp.js';
@@ -69,7 +69,7 @@ export function reviewOwnValue(edits, key) {
  */
 export function applyReviewValue(edits, key, raw) {
   const text = String(raw ?? '').trim();
-  if (key === 'title') return withKey(edits, 'title', text || undefined);
+  if (key === 'title') return withKey(text ? withKey(edits, 'titleProblem', undefined) : edits, 'title', text || undefined);
   if (key === 'upc') return withKey(edits, 'upc', normalizeUpc(text) || undefined);
   if (key.startsWith(ATTR_KEY_PREFIX)) {
     const overrides = withKey(edits?.attrOverrides, key.slice(ATTR_KEY_PREFIX.length), text || undefined);
@@ -98,9 +98,9 @@ const baseMaxLength = (template, field) => template?.baseFields?.find((f) => f.f
  * @param {string} key
  * @param {unknown} raw
  * @param {object|null} template
- * @param {{typed?: boolean}} [opts] typed：用户自己填的（检查小数位数）；采集到的值发布时会四舍五入，只查范围
+ * @param {{typed?: boolean, brandTitle?: string}} [opts] typed：用户自己填的；brandTitle：京麦补上的品牌前缀
  */
-export function reviewValueError(key, raw, template = null, { typed = true } = {}) {
+export function reviewValueError(key, raw, template = null, { typed = true, brandTitle = '' } = {}) {
   const text = String(raw ?? '').trim();
   const def = FIELD_BY_KEY.get(key);
   if (!text || !def) return '';
@@ -116,7 +116,14 @@ export function reviewValueError(key, raw, template = null, { typed = true } = {
   if (key === 'brandId') return /^\d+$/.test(text) && Number(text) > 0 ? '' : '品牌ID是数字';
   if (ERP_KEYS.includes(key)) return isErpCode(text) ? '' : ERP_FORMAT_HINT;
   if (key === 'upc') return normalizeUpc(text) ? '' : '不是有效的条形码（8~14 位数字，校验位要对）';
-  if (key === 'title') return titleLengthError(text, vcTitleRules(template).title);
+  if (key === 'title') {
+    const rules = vcTitleRules(template);
+    const title = typed ? vcManualTitle(text, brandTitle) : text;
+    if (!title) return '请填写品牌之后的商品名称';
+    const error = titleLengthError(title, rules.title);
+    const skuError = typed && titleLengthError(title, rules.skuName);
+    return error || (skuError ? `的 SKU 商品名称${skuError}` : '');
+  }
   const max = baseMaxLength(template, def.field);
   return max && text.length > max ? `最多 ${max} 个字` : '';
 }
@@ -165,17 +172,22 @@ function crossCheck(key, prices) {
 function fieldState(def, ctx) {
   const own = reviewOwnValue(ctx.edits, def.key);
   const auto = autoValue(def.key, ctx);
-  const value = own || auto.text;
-  const error = value ? reviewValueError(def.key, value, ctx.template, { typed: Boolean(own) }) : '';
+  const titleProblem = def.key === 'title' ? ctx.edits.titleProblem : '';
+  const value = titleProblem ? '' : own || auto.text;
+  const isTitle = def.key === 'title';
+  const error = value ? reviewValueError(def.key, value, ctx.template, { typed: Boolean(own), brandTitle: ctx.brandTitle }) : '';
   const cross = crossCheck(def.key, ctx.prices);
   const limits = def.rule && def.field ? `范围 ${rangeText(numberRule(def, ctx.template))}` : '';
   const base = { ...def, required: Boolean(def.required), own, auto: auto.text, from: own ? '' : auto.from ?? '', value, limits };
+  if (titleProblem) return { ...base, state: 'error', note: titleProblem };
   if (error) return { ...base, state: 'error', note: own ? error : `${auto.from}的值“${auto.text}”${error}，请填写` };
   if (cross?.state === 'error') return { ...base, ...cross };
   if (def.required && !value) return { ...base, state: 'missing', note: '缺少，必填' };
   if (cross) return { ...base, ...cross };
   if (!own && auto.state) return { ...base, state: auto.state, note: auto.note ?? '' };
-  return { ...base, state: 'ok', note: own ? '' : auto.note ?? '' };
+  const fullName = isTitle && own ? ctx.brandTitle + vcManualTitle(own, ctx.brandTitle) : '';
+  const note = fullName && fullName !== own ? `京麦完整名称：${fullName}` : own ? '' : auto.note;
+  return { ...base, state: 'ok', note: note ?? '' };
 }
 
 /**
@@ -260,7 +272,7 @@ export function buildReview({ product, edits = {}, settings, template = null, lo
   const propAttrs = vcTemplateAttrs(template);
   const plan = buildVcPublishPlan({ product, edits, settings, schema: { attrs: propAttrs }, template, localImages });
   const target = vcTarget({ product, edits, settings });
-  const ctx = { product, edits, settings, template, prices: plan.prices, titleRule: plan.titleRules.title };
+  const ctx = { product, edits, settings, template, prices: plan.prices, titleRule: plan.titleRules.title, brandTitle: plan.brandTitle };
   const fields = REVIEW_FIELDS.map((def) => fieldState(def, ctx));
   const props = reviewPropAttrs(propAttrs, plan.props.report, edits.attrOverrides);
   const skuAttrsOn = settings.publish.fillSkuAttrs !== false;

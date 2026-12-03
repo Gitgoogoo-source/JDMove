@@ -4,6 +4,7 @@ import { h, safeImgSrc } from './dom.js';
 import { isB2bItemUrl } from '../shared/url-utils.js';
 import { applyReviewValue, applyTemplateChoice, autoTemplate, buildReview, currentChoice, REVIEW_GROUPS, reviewOwnValue, reviewTemplate, reviewValueError, templateChoices } from '../shared/vc-review.js';
 import { pickOption } from '../shared/vc-review-attrs.js';
+import { vcBrandTitle } from '../shared/vc-plan.js';
 
 const MAX_THUMBS = 10;
 const MANUAL_UNKNOWN = '__manual';
@@ -52,7 +53,7 @@ function templateSelect(ctx, match, auto) {
  */
 function bindInput(input, key, ctx) {
   const validate = () => {
-    const error = reviewValueError(key, input.value, ctx.template());
+    const error = reviewValueError(key, input.value, ctx.template(), { brandTitle: ctx.brandTitle() });
     input.setCustomValidity(error);
     if (error) ctx.invalid.set(key, { text: input.value, own: reviewOwnValue(ctx.getEdits(), key) });
     else {
@@ -73,7 +74,7 @@ function bindInput(input, key, ctx) {
 
 function fieldNode(field, ctx, refs) {
   // 标题没自己改过时，直接把自动生成的标题放进输入框，可以在原标题上改（不动它就还是自动值）
-  const initial = field.own || (PREFILL_KEYS.has(field.key) ? field.auto : '');
+  const initial = field.own || (PREFILL_KEYS.has(field.key) && !ctx.getEdits().titleProblem ? field.auto : '');
   const input = h('input', { value: initial, inputmode: field.input === 'number' ? 'decimal' : null, autocomplete: 'off' });
   bindInput(input, field.key, ctx);
   const note = h('small', { class: 'rv-note' });
@@ -212,7 +213,13 @@ export function createReviewCard({ item, catalog, settings, localImages, getEdit
     match = reviewTemplate({ product: item.product, edits, settings, catalog });
     review = buildReview({ product: item.product, edits, settings, template: match.template, localImages });
   };
-  const ctx = { catalog, getEdits, setEdits, invalid: new Map(), template: () => match?.template ?? null, refresh: () => refresh(), rebuild: () => rebuild() };
+  const ctx = {
+    catalog, getEdits, setEdits, invalid: new Map(),
+    template: () => match?.template ?? null,
+    brandTitle: () => vcBrandTitle(item.product, getEdits()),
+    refresh: () => refresh(),
+    rebuild: () => rebuild(),
+  };
 
   function paintStatus() {
     const n = review.problems.length;

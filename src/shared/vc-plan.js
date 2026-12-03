@@ -14,6 +14,7 @@ import { ERP_LABELS, vcErpCodes } from './vc-erp.js';
 import { vcSourceFields } from './vc-source.js';
 import { skuQuantityFields } from './sku-quantity.js';
 import { vcTemplateAttrs, vcTemplateLimits, vcTemplateSkuAttrs, vcTitleRules } from './vc-templates.js';
+import { listingBrandTitle } from './master-sheet.js';
 
 export { vcWeightKg };
 
@@ -108,6 +109,21 @@ export function vcTitle(raw, brandName, titleOpts = {}, rule = DEFAULT_VC_TITLE_
 
 export const autoVcTitle = (product, titleOpts, rule) =>
   vcTitle(product?.vc?.titleNoBrand || product?.title, product?.brand?.name, titleOpts, rule);
+
+/** 发布页会补上这个品牌前缀。换品牌且只知道 ID 时，以实际发布页为准。 */
+export function vcBrandTitle(product, edits = {}, schema = null) {
+  if (typeof schema?.brandTitle === 'string') return schema.brandTitle;
+  const source = edits.vc?.brandId && Number(edits.vc.brandId) !== Number(product?.vc?.brandId || product?.brand?.id) ? '' : product?.brand?.name;
+  return listingBrandTitle('', edits.brandName || source);
+}
+
+/** 手填名称保留原有内容，只去掉京麦将补回的那一份品牌。 */
+export function vcManualTitle(text, brandTitle) {
+  const name = String(text ?? '').trim();
+  if (!brandTitle || !name.startsWith(brandTitle)) return name;
+  const rest = name.slice(brandTitle.length);
+  return /[A-Za-z]$/.test(brandTitle) && LATIN_START_RE.test(rest) ? name : rest;
+}
 
 /**
  * VC 发布页要的末级类目和品牌：类目按 手动指定 > 类目映射 > 源商品主数据；品牌按 编辑里的品牌ID > 源商品
@@ -229,11 +245,13 @@ function templatePropBlockers(product, edits, settings, template) {
  */
 export function vcPreflight({ product, edits = {}, settings, template = null, schema = null, localImages = null }) {
   const titleRules = vcTitleRules(template, schema?.titleRules);
-  const title = edits.title?.trim() || autoVcTitle(product, settings.title, titleRules.title);
+  const brandTitle = vcBrandTitle(product, edits, schema);
+  const requestedName = edits.title?.trim() || '';
+  const title = requestedName ? vcManualTitle(requestedName, brandTitle) : autoVcTitle(product, settings.title, titleRules.title);
   const titleError = titleLengthError(title, titleRules.title);
   const specValues = specValuesOf(product);
   const spec = parseSpecText(Object.values(specValues).join(' '));
-  const name = skuName(title, spec, titleRules.skuName);
+  const name = requestedName ? title : skuName(title, spec, titleRules.skuName);
   const nameError = titleLengthError(name, titleRules.skuName);
   const { mainImageUrls } = publishImagePlan({ product, edits, settings, localImages });
   const folder = localImages?.dir ? `「${localImages.dir}」` : '该 SKU 的「主图」文件夹';
@@ -242,6 +260,7 @@ export function vcPreflight({ product, edits = {}, settings, template = null, sc
     ? `无法检查该 SKU 的「主图」文件夹。${localImages.error}`
     : `${folder}中没有可用的透明底 PNG。${setup}请添加透图（默认文件名 ${DEFAULT_TRANSPARENT_PNG}）后再发布。`;
   const blockers = [
+    ...(edits.titleProblem ? [edits.titleProblem] : []),
     ...(!title ? ['缺少标题'] : titleError ? [`商品标题${titleError}`] : []),
     ...(nameError ? [`SKU 商品名称${nameError}`] : []),
     ...priceBlockers(vcPrices(edits)),
@@ -252,7 +271,7 @@ export function vcPreflight({ product, edits = {}, settings, template = null, sc
     ...formatBlockers(product, edits, vcTemplateLimits(template)),
     ...templatePropBlockers(product, edits, settings, template),
   ];
-  return { blockers, transparentProblem, title, titleRules, sku: { name, nameError, spec, specValues } };
+  return { blockers, transparentProblem, title, titleRules, brandTitle, requestedName, sku: { name, nameError, spec, specValues } };
 }
 
 /** 单规格商品的销售规格键值（如 香型规格: 【99%高纯小苏打】美白清新120g），用于非结构化规格框精确填写 */
@@ -406,7 +425,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
     ...pre.blockers.filter((b) => !b.startsWith(PROP_BLOCKER_PREFIX)),
     ...(props.missingRequired.length ? [propBlocker(props.missingRequired)] : []),
   ];
-  const { title, titleRules, sku } = pre;
+  const { title, titleRules, brandTitle, requestedName, sku } = pre;
   const { spec } = sku;
   const totalBranches = (product?.params ?? []).find((p) => p?.name === '总支数')?.value;
   const skuAttrUnits = mergeFallbackUnits(quantitiesByUnit(spec.quantities), [product?.title, product?.packList, totalBranches]);
@@ -435,6 +454,8 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   return {
     title,
     titleRules,
+    brandTitle,
+    requestedName,
     model,
     erp,
     prices,

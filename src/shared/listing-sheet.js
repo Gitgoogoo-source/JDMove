@@ -3,7 +3,7 @@
 // 一个格子可以写多个链接（“名称 + 链接”换行写多条），每个链接是一个商品，链接前面的文字记作说明；
 // 同一个链接出现在多行时只采集一次，记下所有行。
 // 固定模板见 listing-template.js（任务面板“下载上架表模板”），别的表只要有“参考链接”列也能读。
-// 认得出的标准列（市场价、京东价、采购价、协议价、采购员ERP、销售员ERP、条形码、型号）一起导入：只在一行只有一个参考链接、
+// 认得出的标准列（商品名称、价格、ERP、条形码、型号）一起导入：只在一行只有一个参考链接、
 // 且这个链接只出现在这一行（或几行填的值一样）时导入，否则不知道值属于哪个商品
 import { extractItemLinks } from './url-utils.js';
 import { parseSheetPrice } from './vc-form-values.js';
@@ -20,6 +20,7 @@ const NAME_HEADER = '商品名称';
 const SHOW_MAX = 40;
 // 列名要一致（只去掉空格、*、单位括号）：“京东价(到手价)”这类写了别的说明的列不读，免得把对标商品的价格当成自己的
 const VALUE_HEADERS = {
+  title: [NAME_HEADER],
   marketPrice: ['市场价'],
   jdPrice: ['京东价'],
   costPrice: ['采购价'],
@@ -35,7 +36,7 @@ const PRICE_KEYS = ['marketPrice', 'jdPrice', 'costPrice', 'agreementPrice'];
 /**
  * @typedef {{sheet: string, row: number}} ListingRef  row：Excel 里的行号（从 1 开始）
  * @typedef {{skuId: string, url: string, label: string, refs: ListingRef[]}} ListingLink
- * @typedef {{marketPrice?: number, jdPrice?: number, costPrice?: number, agreementPrice?: number, buyer?: string, saler?: string, upc?: string, model?: string}} ListingValues
+ * @typedef {{title?: string, titleProblem?: string, marketPrice?: number, jdPrice?: number, costPrice?: number, agreementPrice?: number, buyer?: string, saler?: string, upc?: string, model?: string}} ListingValues
  * @typedef {{sheet: string, row: number, level: 'warn'|'error', text: string}} ListingProblem
  */
 
@@ -54,7 +55,7 @@ function findListingHeader(rows) {
     const linkCols = cells.map((c, i) => (LINK_HEADER_RE.test(clean(c).replace(/\s/g, '')) ? i : -1)).filter((i) => i >= 0);
     if (!linkCols.length) continue;
     const valueCols = {};
-    // 模板里的“商品名称”列：链接前面没写名称时用它作说明
+    // “商品名称”同时供参考说明显示和发布名称导入。
     const nameCol = cells.findIndex((c) => strictHeader(c) === NAME_HEADER);
     cells.forEach((c, i) => {
       const name = strictHeader(c);
@@ -81,6 +82,7 @@ function cellLinks(text) {
 }
 
 function readValue(key, raw) {
+  if (key === 'title') return { value: raw };
   const label = VALUE_LABELS[key];
   if (PRICE_KEYS.includes(key)) return parseSheetPrice(key, raw);
   if (key === 'buyer' || key === 'saler') return isErpCode(raw) ? { value: clean(raw) } : { error: `${label}“${short(raw)}”格式不对：${ERP_FORMAT_HINT}` };
@@ -103,19 +105,36 @@ function rowValues(cells, valueCols, warn) {
 
 const refText = (refs) => `第 ${refs.map((r) => r.row).join('、')} 行`;
 
-/** 同一个商品出现在多行：填的值都一样（或只有一行填了）时导入，不一样时都不导入 */
+/** 名称单独核对，避免名称冲突导致原本能导入的价格、条形码等丢失。 */
 function settleValues(rowsBySku, problems) {
   const out = [];
   for (const [skuId, list] of rowsBySku) {
-    const filled = list.filter((x) => Object.keys(x.values).length);
-    if (!filled.length) continue;
-    const same = filled.every((x) => JSON.stringify(x.values) === JSON.stringify(filled[0].values));
-    if (same) {
-      out.push({ skuId, refs: filled.map((x) => x.ref), values: filled[0].values });
-      continue;
+    const values = {};
+    const refs = new Set();
+    const names = list.filter((x) => x.values.title);
+    if (names.length) {
+      const title = names[0].values.title;
+      names.forEach((x) => refs.add(x.ref));
+      if (names.every((x) => x.values.title === title)) values.title = title;
+      else {
+        const at = names.map(({ ref }) => `「${ref.sheet}」第 ${ref.row} 行`).join('、');
+        values.titleProblem = `${at}的商品名称冲突（SKU ${skuId}），请在发布前检查中明确填写名称`;
+        problems.push({ ...names[0].ref, level: 'warn', text: values.titleProblem });
+      }
     }
-    const refs = filled.map((x) => x.ref);
-    problems.push({ ...refs[0], level: 'warn', text: `${refText(refs)}是同一个商品（SKU ${skuId}），价格/条形码等填的不一样，都没有导入` });
+    const filled = list
+      .map(({ ref, values: { title, ...rest } }) => ({ ref, values: rest }))
+      .filter((x) => Object.keys(x.values).length);
+    if (filled.length) {
+      if (filled.every((x) => JSON.stringify(x.values) === JSON.stringify(filled[0].values))) {
+        Object.assign(values, filled[0].values);
+        filled.forEach((x) => refs.add(x.ref));
+      } else {
+        const locations = filled.map((x) => x.ref);
+        problems.push({ ...locations[0], level: 'warn', text: `${refText(locations)}是同一个商品（SKU ${skuId}），价格/条形码等填的不一样，都没有导入` });
+      }
+    }
+    if (refs.size) out.push({ skuId, refs: [...refs], values });
   }
   return out;
 }
@@ -143,7 +162,7 @@ function parseSheet({ name, rows }, acc) {
     }
     const values = valueKeys.length ? rowValues(cells, header.valueCols, warn) : {};
     if (links.length > 1 && Object.keys(values).length) {
-      warn(`这一行有 ${links.length} 个参考链接，不知道价格/条形码等属于哪个商品，没有导入（到发布前检查表里分别填写）`);
+      warn(`这一行有 ${links.length} 个参考链接，商品名称、价格和条形码等请在发布前检查表里分别填写`);
     }
     const target = links.length === 1 ? links[0].skuId : null;
     for (const l of links) acc.rowsBySku.set(l.skuId, [...(acc.rowsBySku.get(l.skuId) ?? []), { ref, values: l.skuId === target ? values : {} }]);
@@ -167,11 +186,15 @@ export function parseListingBook(sheets) {
 }
 
 /**
- * 上架表里的值写进商品的编辑内容（给 itemRepo.saveEditsMany）：价格/协议价/ERP/型号 → VC 自营，条形码 → UPC；
+ * 上架表里的值写进商品的编辑内容（给 itemRepo.saveEditsMany）。
  * 表格里填写的值覆盖当前任务中的对应字段。
  * @param {ListingValues} values
  * @returns {(edits: object) => object}
  */
 export function listingEdit(values) {
-  return (edits) => Object.entries(values).reduce((next, [key, value]) => applyReviewValue(next, key, value), edits ?? {});
+  const { titleProblem, ...fields } = values;
+  return (edits) => {
+    const next = Object.entries(fields).reduce((current, [key, value]) => applyReviewValue(current, key, value), edits ?? {});
+    return titleProblem ? { ...next, titleProblem } : next;
+  };
 }

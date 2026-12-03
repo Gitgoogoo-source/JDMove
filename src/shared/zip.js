@@ -49,6 +49,7 @@ function corrupt(what) {
 function readCentralEntry(bytes, view, p, decoder) {
   if (p + CENTRAL_HEADER > bytes.length || view.getUint32(p, true) !== SIG_CENTRAL) throw corrupt('目录');
   const method = view.getUint16(p + 10, true);
+  const crc = view.getUint32(p + 16, true);
   const compressedSize = view.getUint32(p + 20, true);
   const size = view.getUint32(p + 24, true);
   const nameLen = view.getUint16(p + 28, true);
@@ -59,13 +60,13 @@ function readCentralEntry(bytes, view, p, decoder) {
   if (local + LOCAL_HEADER > bytes.length || view.getUint32(local, true) !== SIG_LOCAL) throw corrupt(name);
   const start = local + LOCAL_HEADER + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
   if (start + compressedSize > bytes.length) throw corrupt(name);
-  return { entry: { name, method, size, data: bytes.subarray(start, start + compressedSize) }, next: p + CENTRAL_HEADER + skip };
+  return { entry: { name, method, crc, size, data: bytes.subarray(start, start + compressedSize) }, next: p + CENTRAL_HEADER + skip };
 }
 
 /**
  * 读 ZIP 目录：文件名 → 压缩数据（不解压）
  * @param {Uint8Array} bytes
- * @returns {Map<string, {name: string, method: number, size: number, data: Uint8Array}>} size：解压后的大小
+ * @returns {Map<string, {name: string, method: number, crc: number, size: number, data: Uint8Array}>} size：解压后的大小
  */
 export function readZipEntries(bytes) {
   const view = viewOf(bytes);
@@ -163,7 +164,6 @@ function concat(parts) {
  */
 export function buildZip(files, { now = new Date(), deflate } = {}) {
   const encoder = new TextEncoder();
-  const stamp = dosDateTime(now);
   const prepared = files.map((f) => ({
     name: encoder.encode(f.name),
     crc: crc32(f.data),
@@ -171,6 +171,21 @@ export function buildZip(files, { now = new Date(), deflate } = {}) {
     method: deflate ? METHOD_DEFLATE : METHOD_STORE,
     data: deflate ? new Uint8Array(deflate(f.data)) : f.data,
   }));
+  return packZip(prepared, now);
+}
+
+/** 只替换一个部件，其他部件直接复用已有的压缩内容。 */
+export function replaceZipEntry(entries, name, data) {
+  const encoder = new TextEncoder();
+  const files = [...entries].map(([key, entry]) => ({
+    ...(key === name ? { method: METHOD_STORE, crc: crc32(data), size: data.length, data } : entry),
+    name: encoder.encode(key),
+  }));
+  return packZip(files, new Date());
+}
+
+function packZip(prepared, now) {
+  const stamp = dosDateTime(now);
   const locals = [];
   const centrals = [];
   let offset = 0;
