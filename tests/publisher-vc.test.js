@@ -61,7 +61,7 @@ function vcPage(overrides = {}) {
     setProps: { ok: true, failed: [] },
     vcPutImages: (args) => ({ ok: true, count: (args[0].images ?? []).length + (args[0].names ?? []).length, urls: [], errors: [] }),
     vcRecognize: { ok: true, textFilled: true, errors: [] },
-    vcAlignSkuStandard: { ok: true },
+    vcClearSkuStandard: { ok: true, cleared: '' },
     setDescriptionHtml: { ok: true, length: 100 },
     vcFillSpec: { opened: true, confirmed: true, filled: ['产品描述', '层数', '规格'], missing: [], errors: [] },
     vcSetSkuRow: { ok: true, errors: [], upcNotice: '检测到条形码重复，可正常发品但入仓需贴码，重码商品有' },
@@ -149,7 +149,7 @@ test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按�
   const order = [...new Set(page.methods())];
   assert.deepEqual(order, [
     'vcStatus', 'vcCheckBrandAuth', 'getFormSchema', 'vcSetFields', 'vcSetErp', 'setProps', 'vcPutImages', 'vcRecognize', 'setDescriptionHtml',
-    'vcAlignSkuStandard', 'vcFillSpec', 'vcSetSkuRow', 'vcFillSkuAttrs', 'vcSkuRowState', 'vcValidate', 'vcPayloadCheck',
+    'vcClearSkuStandard', 'vcFillSpec', 'vcSetSkuRow', 'vcFillSkuAttrs', 'vcSkuRowState', 'vcValidate', 'vcPayloadCheck',
   ]);
   assert.ok(!page.methods().includes('runAction'), '只填写不保存');
   const images = page.calls.filter((c) => c.method === 'vcPutImages').map((c) => c.args[0].field);
@@ -166,17 +166,32 @@ test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按�
   assert.ok(lines.some((l) => /入仓需贴码/.test(l)), '重码提示写进日志');
 });
 
-test('publishVcItem: 核对识图关联的标准商品，使用采集短标题和条码', async () => {
-  const page = vcPage({ vcAlignSkuStandard: { ok: true, matched: '抽纸36包' } });
+test('publishVcItem: 清除识图自动关联的标准商品，按采集短标题和条码填写', async () => {
+  const page = vcPage({ vcClearSkuStandard: { ok: true, cleared: '润本 10片装婴童手口湿巾 80g/袋' } });
   installFakeChrome({ backend: page.backend });
   const item = vcItem();
   item.product.vc.shortTitle = '维达抽纸36包';
   const logs = [];
   const result = await publishVcItem(item, settings(), (line) => logs.push(line), { imageMakers: makers });
   assert.equal(result.status, 'filled');
-  assert.deepEqual(page.calls.find((c) => c.method === 'vcAlignSkuStandard').args, [{ name: '抽纸36包', upc: item.product.upc }]);
+  assert.ok(page.calls.some((c) => c.method === 'vcClearSkuStandard'));
   assert.equal(page.calls.find((c) => c.method === 'vcSetSkuRow').args[0].shortTitle, '维达抽纸36包');
-  assert.ok(logs.some((line) => line.includes('标准商品按当前 SKU 条形码核对：抽纸36包')));
+  assert.ok(logs.some((line) => line.includes('已清除图片识别自动关联的标准商品：润本 10片装婴童手口湿巾 80g/袋')));
+});
+
+test('publishVcItem: 识图延迟关联标准商品时，在填写完抽屉后二次清除并恢复采集条形码', async () => {
+  let clearCount = 0;
+  const page = vcPage({
+    vcClearSkuStandard: () => ({ ok: true, cleared: ++clearCount === 2 ? '延迟关联标品' : '' }),
+    vcSkuRowState: { ok: true, skuName: '抽纸 棉韧3层100抽*36包 王牌囤货装', hasStandardLink: true },
+  });
+  installFakeChrome({ backend: page.backend });
+  const logs = [];
+  const result = await publishVcItem(vcItem(), settings(), (line) => logs.push(line), { imageMakers: makers });
+  assert.equal(result.status, 'filled');
+  assert.equal(clearCount, 2);
+  assert.equal(page.calls.filter((c) => c.method === 'vcSetSkuRow').length, 2);
+  assert.ok(logs.some((line) => line.includes('已清除延迟关联的标准商品：延迟关联标品')));
 });
 
 test('publishVcItem: 提交数据关联到其他条码的标准商品时保留表单，停止发布', async () => {

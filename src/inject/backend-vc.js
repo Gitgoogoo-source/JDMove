@@ -363,14 +363,33 @@
     qsa(tag, tr).find((el) => componentChain(el, 3).includes(componentName)) || null;
 
   function standardProductCodes(row) {
-    const linked = row?.upcSpuVO?.upcInfoList ?? row?.standProductData?.upcSpuVO?.upcInfoList;
+    const linked = row?.upcSpuVO?.upcInfoList
+      ?? row?.standProductData?.upcSpuVO?.upcInfoList
+      ?? row?.standProductData?.nonComponentRequiredMap?.upcSpuVO?.upcInfoList;
     return (Array.isArray(linked) ? linked : []).map((value) => String(value?.upcCode || '').trim()).filter(Boolean);
   }
 
+  function hasStandardProductLink(row) {
+    if (!row || typeof row !== 'object') return false;
+    return Boolean(
+      String(row.skuSpuKeyAttrVal || '').trim()
+      || Number(row.currencySpuId) > 0
+      || row.standProductData
+      || standardProductCodes(row).length > 0,
+    );
+  }
+
   function standardProductMismatch(row, upc) {
-    if (!upc || (!Number(row?.currencySpuId) && !row?.skuSpuKeyAttrVal)) return false;
+    if (!upc || !hasStandardProductLink(row)) return false;
     const codes = standardProductCodes(row);
     return codes.length > 0 && !codes.includes(upc);
+  }
+
+  function isSkuStandardRequired(api) {
+    const tables = api?.getRule?.('skus')?.props?.skuTables;
+    const cols = Array.isArray(tables) ? tables.flatMap((t) => t?.children ?? []) : [];
+    const col = cols.find((c) => c?.field === 'skuSpuKeyAttrVal');
+    return Boolean(col?.props?.rule?.required || col?.extra?.forceSkuSpu);
   }
 
   function skuShortTitles(row) {
@@ -389,35 +408,90 @@
     if (row.skuTag && Object.hasOwn(row.skuTag, 'shortTitle')) row.skuTag.shortTitle = shortTitle;
   }
 
-  /** 识图可能关联同产品的其他包装。只选择和采集短标题完全相符、且条码回读一致的标准商品。 */
-  async function vcAlignSkuStandard({ name, upc, rowIndex = 0 } = {}) {
-    const current = () => vcSkuTableData()?.[rowIndex];
-    if (!standardProductMismatch(current(), upc)) return { ok: true };
-    const original = current()?.skuSpuKeyAttrVal || '';
-    const error = `图片识别关联的标准商品「${original}」与当前 SKU 条形码 ${upc} 不一致，请核对 SKU 表里的标准产品关键属性`;
-    const tr = vcSkuRows()[rowIndex];
-    const select = tr?.querySelector('.shop-standard-product-attributes .standard-select-shadow');
-    const wanted = norm(name);
-    if (!select || !wanted) return { ok: false, error };
+  // 京麦识图回填 SKU 后会延迟 ~800ms 触发 trigger-ai-prefill → STANDARD_PREFILL，
+  // 写入 currencySpuId/standProductData/upcSpuVO/upcInfo。这里等异步预填落定后再彻底解除关联。
+  const AI_PREFILL_SETTLE_MS = 2500;
 
-    const popup = () => qsa('.standard-product-attributes-select').find(visible);
-    select.scrollIntoView({ block: 'center', inline: 'center' });
-    click(select);
-    const list = await waitFor(popup, { timeout: 2500 });
-    if (!list) return { ok: false, error };
-    const options = qsa('li.jd-select-dropdown__item', list)
-      .filter((option) => visible(option) && !option.classList.contains('is-disabled') && norm(textOf(option)) === wanted);
-    if (options.length !== 1) {
-      click(select);
-      return { ok: false, error };
+  function clearSpuStandard(api) {
+    if (!api || !api.fields?.().includes('features.spugjsx')) return '';
+    const rule = api.getRule?.('features.spugjsx');
+    const required = Boolean(rule?.props?.rule?.required || rule?.validate?.some((v) => v?.required));
+    if (required) return '';
+    const prev = String(api.getValue('features.spugjsx') || '').trim();
+    if (!prev) return '';
+    const clearBtn = api.el?.('features.spugjsx')?.$el?.querySelector('.clear-icon, .jd-input__clear');
+    if (clearBtn) click(clearBtn);
+    api.setValue('features.spugjsx', '');
+    return prev;
+  }
+
+  /** 解除图片信息识别自动关联的标准商品，只按采集数据填写发布页（必填类目不强行清空）。 */
+  async function vcClearSkuStandard({ rowIndex = 0, wait = true } = {}) {
+    const api = B.getFApi?.();
+    const clearedSpu = clearSpuStandard(api);
+    if (isSkuStandardRequired(api)) return { ok: true, cleared: clearedSpu, required: true };
+
+    const current = () => vcSkuTableData()?.[rowIndex];
+    const rowEl = () => vcSkuRows()[rowIndex];
+    const domLabel = () => textOf(rowEl()?.querySelector('.shop-standard-product-attributes .adv-select-shadow-value'));
+    const hasLink = () => hasStandardProductLink(current()) || Boolean(domLabel());
+
+    // 刚完成识图且已经看到 skuSpuKeyAttrVal 时，等京麦延迟的 STANDARD_PREFILL 落定，避免清完又被回填
+    const recognizedAt = Number(B.vcUtil?.recognizedAt) || 0;
+    if (wait && recognizedAt > 0 && String(current()?.skuSpuKeyAttrVal || '').trim() && !Number(current()?.currencySpuId) && !current()?.standProductData) {
+      const remain = AI_PREFILL_SETTLE_MS - (Date.now() - recognizedAt);
+      if (remain > 0) {
+        await waitFor(() => Number(current()?.currencySpuId) > 0 || Boolean(current()?.standProductData), { timeout: remain, interval: 100 });
+      }
     }
-    options[0].scrollIntoView({ block: 'nearest' });
-    click(options[0]);
-    const matched = await waitFor(() => {
-      const row = current();
-      return norm(row?.skuSpuKeyAttrVal) === wanted && standardProductCodes(row).includes(upc);
-    }, { timeout: 5000, interval: 150 });
-    return matched ? { ok: true, matched: current().skuSpuKeyAttrVal } : { ok: false, error };
+
+    if (!hasLink()) return { ok: true, cleared: clearedSpu };
+    const original = String(current()?.skuSpuKeyAttrVal || domLabel() || '').trim();
+    const snap = current();
+    const stdUpcs = new Set(standardProductCodes(snap));
+    const prefilledSkuProps = snap?.standProductData?.skuProps && typeof snap.standProductData.skuProps === 'object'
+      ? { ...snap.standProductData.skuProps }
+      : null;
+    const prefilledLockArr = new Set((snap?.standProductData?.lockArr ?? []).map(String));
+
+    const tr = rowEl();
+    const clearBtn = tr?.querySelector('.shop-standard-product-attributes .clear-icon, .shop-standard-product-attributes .jd-input__clear');
+    if (clearBtn) {
+      click(clearBtn);
+      await waitFor(() => !String(current()?.skuSpuKeyAttrVal || '').trim(), { timeout: 1500, interval: 100 });
+    }
+
+    const row = current();
+    if (row) {
+      if (row.skuSpuKeyAttrVal) row.skuSpuKeyAttrVal = '';
+      delete row.currencySpuId;
+      delete row.isNewSpu;
+      if (Array.isArray(row.lockArr)) {
+        row.lockArr = prefilledLockArr.size ? row.lockArr.filter((id) => !prefilledLockArr.has(String(id))) : [];
+      }
+      if (Array.isArray(row.fieldLockArr)) row.fieldLockArr = [];
+      if (prefilledSkuProps && row.skuProps && typeof row.skuProps === 'object') {
+        for (const [k, v] of Object.entries(prefilledSkuProps)) {
+          if (JSON.stringify(row.skuProps[k]) === JSON.stringify(v)) delete row.skuProps[k];
+        }
+        row.skuPropsNum = Object.values(row.skuProps).filter((v) => v != null && v !== '' && (!Array.isArray(v) || v.length > 0)).length;
+      }
+      // 标品预填会把错误标品的条形码写进 upcInfo：清掉这些非本 SKU 的条形码，后续由 vcSetSkuRow 写采集条形码
+      if (stdUpcs.size > 0) {
+        const curUpcs = Array.isArray(row.upcInfo?.upcCodeInfoList) ? row.upcInfo.upcCodeInfoList : [];
+        const kept = curUpcs.filter((item) => !stdUpcs.has(String(item?.upcCode || '').trim()));
+        if (kept.length !== curUpcs.length) {
+          const upcBox = tr && qsa('input', tr).find((i) => UPC_PLACEHOLDER_RE.test(i.placeholder || ''));
+          const nextVal = kept.map((item) => item.upcCode).filter(Boolean).join(';');
+          if (upcBox && stdUpcs.has(String(upcBox.value || '').trim())) commitInput(upcBox, nextVal);
+          if (row.upcInfo && typeof row.upcInfo === 'object') row.upcInfo.upcCodeInfoList = kept;
+        }
+      }
+      delete row.upcSpuVO;
+      delete row.standProductData;
+    }
+    await sleep(150);
+    return { ok: true, cleared: original || clearedSpu };
   }
 
   /**
@@ -463,12 +537,14 @@
     const spec = cellOf(tr, 'SaleDrawer');
     const attrs = cellOf(tr, 'ShopSkuAttributeCommon');
     const data = vcSkuTableData();
+    const row = data && data[rowIndex];
     return {
       ok: true,
       rows: vcSkuRows().length,
-      skuName: data && data[rowIndex] ? data[rowIndex].skuName || '' : '',
+      skuName: row ? row.skuName || '' : '',
       spec: spec ? spec.value : '',
       attrs: attrs ? attrs.value : '',
+      hasStandardLink: !isSkuStandardRequired(B.getFApi?.()) && hasStandardProductLink(row),
     };
   }
 
@@ -635,7 +711,7 @@
     vcPayloadCheck,
     vcSetErp,
     vcValidate,
-    vcAlignSkuStandard,
+    vcClearSkuStandard,
     vcSetSkuRow,
     vcSkuRowState,
   });

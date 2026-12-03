@@ -319,6 +319,7 @@
     click(keep);
     const outcome = await waitRecognized(api);
     if (outcome === 'ok') {
+      B.vcUtil.recognizedAt = Date.now();
       await sleep(500); // 等补充的字段渲染完
       return { ok: true, textFilled, errors: [] };
     }

@@ -274,21 +274,18 @@ test('洗发水填了 700g 时，留空同名的选填毫升区间仍能确认',
   assert.equal(range.querySelector('.is-has-model-value'), null);
 });
 
-test('洗洁精根据同一 SKU 标准产品的净含量和单位填写 1瓶，保质期按物流天数纠正', async () => {
-  for (const [name, expected] of [['洗洁精 500mL/瓶', '1瓶'], ['洗洁精 900mL/袋', '']]) {
-    const pack = quantityPopover('', ['瓶', '桶', '袋'], '瓶');
-    const shelf = quantityPopover('1825年', ['天', '个月', '年'], '年');
-    const page = skuDrawer([skuField('包装规格', pack.trigger, false), skuField('保质期', shelf.trigger)], [pack.pop, shelf.pop]);
-    page.tr.append(el('td', {}, [el('div.shop-standard-product-attributes', {}, [el('span.adv-select-shadow-value', { ownText: name })])]));
-    page.logisticsDays = '1825';
-    const result = await load(page).vcFillSkuAttrs({
-      values: { 包装规格: '1件' }, quantityFields: { numbers: { 包装规格: '', 单件净含量: '500mL' } }, useRecognizedPack: true,
-    });
-    assert.equal(shelf.trigger.value, '1825天');
-    assert.equal(pack.trigger.value, expected);
-    assert.equal(result.confirmed, !!expected);
-    assert.equal(result.recognizedPack, expected || undefined);
-  }
+test('洗洁精保质期按物流天数纠正，不依赖图片识别关联的标准产品名称', async () => {
+  const pack = quantityPopover('', ['瓶', '桶', '袋'], '瓶');
+  const shelf = quantityPopover('1825年', ['天', '个月', '年'], '年');
+  const page = skuDrawer([skuField('包装规格', pack.trigger, false), skuField('保质期', shelf.trigger)], [pack.pop, shelf.pop]);
+  page.tr.append(el('td', {}, [el('div.shop-standard-product-attributes', {}, [el('span.adv-select-shadow-value', { ownText: '洗洁精 500mL/瓶' })])]));
+  page.logisticsDays = '1825';
+  const result = await load(page).vcFillSkuAttrs({
+    values: { 包装规格: '1件' }, quantityFields: { numbers: { 包装规格: '', 单件净含量: '500mL' } },
+  });
+  assert.equal(shelf.trigger.value, '1825天');
+  assert.equal(pack.trigger.value, '');
+  assert.equal(result.confirmed, false);
 });
 
 test('源商品标注 5年时用选项里的年修复图片识别留下的带空格单位', async () => {
@@ -529,11 +526,10 @@ test('SKU 虚拟多选筛选后忽略复用复选框的旧 checked，逐项选�
   assert.deepEqual(multi.tags.children.map((tag) => tag.textContent), labels.slice(1));
 });
 
-test('SKU 保质期兜底读取 features.sldays 字段，且 22280 漂白液可从标准产品升级 1瓶', async () => {
+test('SKU 保质期兜底读取 features.sldays 字段，且包装规格按采集/覆盖值填写', async () => {
   const pack = quantityPopover('', ['瓶', '罐', '袋', '桶', '件'], '瓶');
   const shelf = quantityPopover('', ['天', '个月', '年'], '年');
   const page = skuDrawer([skuField('包装规格', pack.trigger), skuField('保质期', shelf.trigger)], [pack.pop, shelf.pop]);
-  page.tr.append(el('td', {}, [el('div.shop-standard-product-attributes', { ownText: '除菌亮白漂白液 680g/瓶' })]));
   const util = {
     sleep: async () => {},
     qsa: (sel, root = page.body) => root.querySelectorAll(sel),
@@ -562,12 +558,10 @@ test('SKU 保质期兜底读取 features.sldays 字段，且 22280 漂白液可�
   vm.runInNewContext(SRC, { window: { __JDMOVE__: { backend } }, document: page.body, MouseEvent: Ev, KeyboardEvent: Ev });
   const res = await backend.vcFillSkuAttrs({
     values: { 包装规格: '1件' },
-    quantityFields: { numbers: { 包装规格: '1件', 单件净含量: '680g' } },
-    useRecognizedPack: true,
+    quantityFields: { numbers: { 包装规格: '1瓶', 单件净含量: '680g' } },
   });
   assert.equal(res.confirmed, true);
   assert.equal(pack.trigger.value, '1瓶');
-  assert.equal(res.recognizedPack, '1瓶');
   assert.equal(shelf.trigger.value, '730天');
 });
 

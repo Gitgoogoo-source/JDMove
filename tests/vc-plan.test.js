@@ -348,16 +348,15 @@ test('buildVcPublishPlan: 参数里有保质期时换算成天数', () => {
   assert.equal(plan.logistics.sldays, 1080);
 });
 
-test('洗洁精的保质期由 SKU 抽屉检查，只有采集到通用单件时才用京麦识别包装', () => {
+test('洗洁精的保质期由 SKU 抽屉检查，仅按采集参数和属性覆盖填写包装规格', () => {
   const template = JSON.parse(readFileSync(new URL('../templates/vc/15930.json', import.meta.url)));
   const p = { ...product(), params: [{ name: '包装规格', value: '1件' }, { name: '单件净含量', value: '500mL' }] };
   const shelf = { ...template.skuProps.find((attr) => attr.title === '保质期'), kind: 'numbers' };
   const input = { product: p, edits: { vc: PRICES }, settings: settings(), schema: { attrs: [shelf] }, template, localImages };
   const plan = buildVcPublishPlan(input);
   assert.deepEqual(plan.blockers, []);
-  assert.equal(plan.useRecognizedPack, true);
+  assert.equal('useRecognizedPack' in plan, false);
   const edited = buildVcPublishPlan({ ...input, edits: { vc: PRICES, attrOverrides: { 包装规格: '1袋', 保质期: '5年' } } });
-  assert.equal(edited.useRecognizedPack, false);
   assert.equal(edited.skuQuantityFields.numbers['包装规格'], '1袋');
   assert.equal(edited.skuQuantityFields.numbers['保质期'], '5年');
 });

@@ -472,19 +472,8 @@
   const REMARK_RE = /备注/;
   const DRAWER_CONFIRM_TRIES = 3;
 
-  function recognizedSinglePack(row, net) {
-    const el = row.querySelector('.shop-standard-product-attributes .adv-select-shadow-value')
-      || row.querySelector('.shop-standard-product-attributes');
-    const name = textOf(el);
-    const match = /(?:^|[^\d.])(\d+(?:\.\d+)?\s*(?:ml|l|kg|g))\s*[/／]\s*([瓶桶袋盒箱])(?:\s|$)/i.exec(name);
-    if (!match || match[1].replace(/\s/g, '').toLowerCase() !== String(net).toLowerCase()) return '';
-    return `1${match[2]}`;
-  }
-
-  function skuFallbackNumbers(row, values, quantityFields, useRecognizedPack) {
+  function skuFallbackNumbers(values) {
     const fallback = {};
-    const pack = useRecognizedPack && recognizedSinglePack(row, quantityFields?.numbers?.['单件净含量']);
-    if (pack) fallback['包装规格'] = pack;
     if (!plannedValue('保质期', values)) {
       const api = B.getFApi?.();
       const days = Number(api?.getValue('features.sldays') ?? api?.getValue('sldays'));
@@ -561,7 +550,7 @@
    * @param {'SaleDrawer'|'ShopSkuAttributeCommon'} column
    * @param {{rowIndex?: number, values?: Record<string, string>, units?: Record<string, string>, desc?: string}} plan
    */
-  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', specValues = null, specText = '', quantityFields, useRecognizedPack }) {
+  async function fillRowDrawer(column, { rowIndex = 0, values = {}, units = {}, desc = '', specValues = null, specText = '', quantityFields }) {
     const tr = vcSkuRows()[rowIndex];
     const trigger = tr && cellOf(tr, column);
     const tile = !trigger && tr && column === 'SaleDrawer' ? tr.querySelector('.sale-dimension-container .sale-tile') : null;
@@ -583,12 +572,11 @@
     const restoreDrawer = fitDrawerToViewport(drawer);
     try {
       resetHorizontalScroll(drawer);
-      const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(tr, values, quantityFields, useRecognizedPack) : {};
+      const fallbackNumbers = column === 'ShopSkuAttributeCommon' ? skuFallbackNumbers(values) : {};
       const { filled, missing } = await fillFields(drawer, { values, units, desc, specValues, specText, quantityFields, fallbackNumbers });
       if (column === 'ShopSkuAttributeCommon' && missing.length) return { opened: true, confirmed: false, filled, missing, errors: [] };
       const result = await confirm(drawer);
-      const recognizedPack = filled.includes('包装规格') ? fallbackNumbers['包装规格'] : undefined;
-      return { opened: true, ...result, filled, missing, ...(recognizedPack && { recognizedPack }) };
+      return { opened: true, ...result, filled, missing };
     } finally {
       restoreDrawer();
     }

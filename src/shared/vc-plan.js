@@ -440,7 +440,6 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   // VC 不用默认 UPC：同一个条码填到所有商品上会被判重码，入仓还要贴码
   const upc = normalizeUpc(edits.upc) || productUpc(product);
   const shortTitle = String(product.vc?.shortTitle ?? '').trim();
-  const standardName = vcManualTitle(shortTitle, brandTitle);
   const { mainImageUrls, detailImageUrls } = publishImagePlan({ product, edits, settings, localImages });
   const flavor = skuFlavorFromSpec(product, skuAttrs);
   const skuAttrValues = skuAttrValueMap({
@@ -477,13 +476,9 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
       aiRecUrl: mainImageUrls[0] ?? null,
       local: Boolean(localImages?.mainImageUrls),
     },
-    sku: { ...sku, upc, shortTitle, standardName },
+    sku: { ...sku, upc, shortTitle },
     skuAttrValues,
     skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues, skuAttrUnits),
-    // 清单已确定单件，包装单位未知时，用京麦当前行的标准产品匹配结果来补充。
-    useRecognizedPack: product.params?.some(({ name, value }) => name === '包装规格' && value === '1件')
-      && !Object.hasOwn(overrides, '包装规格')
-      && skuAttrs.some((attr) => attr.title === '单件净含量'),
     skuAttrUnits,
     // 源商品的危险品标记（true/false/null）：页面选项结构没走查过，只提醒不填写
     dangerGoods: product.vc?.dangerGoods ?? null,
