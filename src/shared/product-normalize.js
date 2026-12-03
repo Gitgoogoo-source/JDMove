@@ -219,7 +219,7 @@ export function normalizeProduct(raw = {}, opts = {}) {
   const pc = raw.pageConfig ?? null;
   const crumbs = (raw.crumbs ?? []).map(str).filter(Boolean);
   const vc = vcSourceInfo(raw.wareInfo);
-  const toothpaste = isToothpasteProduct({ leafCategory: crumbs.find((name) => name === '牙膏'), vc });
+  const toothpaste = isToothpasteProduct({ vc }) || crumbs.some((leafCategory) => isToothpasteProduct({ leafCategory }));
   // 页面参数在前：同名参数去重时保留页面上的写法
   const params = normalizeParams([
     ...(raw.params ?? []), ...readMapParams(raw.wareInfo), ['保质期', raw.detailShelfLife],

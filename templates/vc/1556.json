@@ -72,7 +72,7 @@
     }
   ],
   "note": "「婴童护肤」在 VC 后台不是末级类目，发布时要选四级类目；模板按「面霜」[17850] 的发布页录制，同一个三级类目下的四级类目共用这份模板；护臀膏、爽身粉/痱子粉、护唇/润唇、润肤乳、洁面、防晒、面膜、婴童护手霜、婴童抚触/按摩油 的发布页和它不同，不同的部分记在 leafTemplates 里（按四级类目ID）",
-  "capturedAt": "2026-11-09T12:35:17.426Z",
+  "capturedAt": "2026-12-03T16:10:42.213Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -967,7 +967,7 @@
           "title": "规格",
           "type": "SaleVcUnstructured",
           "placeholder": "规格",
-          "max": 30
+          "max": 60
         }
       ]
     },
@@ -980,7 +980,7 @@
           "title": "自定义",
           "type": "SaleVcUnstructured",
           "placeholder": "自定义",
-          "max": 30
+          "max": 60
         }
       ]
     },
@@ -993,7 +993,7 @@
           "title": "自定义",
           "type": "SaleVcUnstructured",
           "placeholder": "自定义",
-          "max": 30
+          "max": 60
         }
       ]
     }
@@ -1098,6 +1098,10 @@
           "value": "2147555"
         },
         {
+          "label": "8岁以上",
+          "value": "4394909"
+        },
+        {
           "label": "12岁以上",
           "value": "2147556"
         }
@@ -1109,30 +1113,6 @@
       "title": "产品（注册/备案）名称",
       "type": "ShopAttrInput",
       "max": 300,
-      "group": "重要属性"
-    },
-    {
-      "field": "145803",
-      "title": "总净含量",
-      "type": "ShopAttrSelect",
-      "options": [
-        {
-          "label": "0-99mL(g)",
-          "value": "739269"
-        },
-        {
-          "label": "400mL(g)及以上",
-          "value": "1393494"
-        },
-        {
-          "label": "100-199mL(g)",
-          "value": "739270"
-        },
-        {
-          "label": "200-399mL(g)",
-          "value": "739271"
-        }
-      ],
       "group": "重要属性"
     },
     {

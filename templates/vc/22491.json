@@ -19,7 +19,7 @@
   "isLeaf": true,
   "publishCategoryId": "22491",
   "publishCategoryName": "婴童湿巾",
-  "capturedAt": "2026-12-01T17:45:37.700Z",
+  "capturedAt": "2026-12-03T16:10:44.608Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -943,6 +943,11 @@
       "required": true,
       "title": "商品名称",
       "type": "SkuTitle"
+    },
+    {
+      "field": "skuSpuKeyAttrVal",
+      "title": "标准产品关键属性",
+      "type": "ShopSkuSpuKeyAttribute"
     },
     {
       "field": "skuProps",

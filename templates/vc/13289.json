@@ -1173,7 +1173,7 @@
               "title": "规格",
               "type": "SaleVcUnstructured",
               "placeholder": "规格",
-              "max": 30
+              "max": 60
             }
           ]
         },
@@ -1186,7 +1186,7 @@
               "title": "自定义",
               "type": "SaleVcUnstructured",
               "placeholder": "自定义",
-              "max": 30
+              "max": 60
             }
           ]
         },
@@ -1199,7 +1199,7 @@
               "title": "自定义",
               "type": "SaleVcUnstructured",
               "placeholder": "自定义",
-              "max": 30
+              "max": 60
             }
           ]
         }
@@ -1429,7 +1429,56 @@
           "max": 300,
           "group": "其他属性"
         }
-      ]
+      ],
+      "skuColumns": [
+        {
+          "field": "skuName",
+          "title": "商品名称",
+          "type": "SkuTitle",
+          "required": true,
+          "maxLength": 60
+        },
+        {
+          "field": "skuSpuKeyAttrVal",
+          "title": "标准产品关键属性",
+          "type": "ShopSkuSpuKeyAttribute"
+        },
+        {
+          "field": "skuProps",
+          "title": "SKU属性",
+          "type": "ShopSkuAttributeCommon",
+          "required": true
+        },
+        {
+          "field": "features.shortTitle",
+          "title": "短标题",
+          "type": "VcShortTitle",
+          "placeholder": "建议8个汉字/16个字符以上",
+          "maxLength": 30,
+          "min": 16
+        },
+        {
+          "field": "itemNum",
+          "title": "货号",
+          "type": "ShopItemnum",
+          "placeholder": "请输入货号",
+          "maxLength": 50,
+          "pattern": "/^(?!.*[\\u4e00-\\u9fa5]).*$/"
+        },
+        {
+          "field": "upcInfo",
+          "title": "商品条形码",
+          "type": "VcBarCodeInfo",
+          "placeholder": "多个商品条形码请以英文分号间隔，最多输入10个"
+        },
+        {
+          "field": "imgAll",
+          "title": "图片设置",
+          "type": "ImgAll",
+          "required": true
+        }
+      ],
+      "capturedAt": "2026-12-03T16:10:46.691Z"
     },
     "29625": {
       "productProps": [

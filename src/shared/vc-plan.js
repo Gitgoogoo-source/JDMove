@@ -228,7 +228,7 @@ function propSource(product, edits, settings) {
 }
 
 const propBlocker = (missing, where = '') =>
-  `${PROP_BLOCKER_PREFIX}${where}：${missing.join('、')}（源商品页没有这些信息，请在「编辑 → 属性覆盖」或设置的「属性默认值」中填写）`;
+  `${PROP_BLOCKER_PREFIX}${where}：${missing.join('、')}（采集结果没有可匹配的值，请核对商品资料后在「编辑 → 属性覆盖」或设置的「属性默认值」中填写）`;
 
 /** 按上架模板检查必填商品属性（和发布页上的匹配逻辑相同），打开页面之前就拦下 */
 function templatePropBlockers(product, edits, settings, template) {

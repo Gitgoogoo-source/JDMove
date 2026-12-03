@@ -39,8 +39,8 @@ const PERIOD_WEIGHT_RE = /(?<![\d.])(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\
 const PERIOD_SIZE_RE = /(?:^|[\s,，/【\[(])(XXS|XS|S-M|M-L|L-XL|XL-XXL|XXL|2XL|XL|S|M|L|均码)(?:码)?(?=$|[\s,，/】\])])/gi;
 const hasMeasure = (text) => [...String(text ?? '').matchAll(MEASURE)].length > 0;
 
-export const isToothpasteProduct = (product) => product?.leafCategory === '牙膏'
-  || String(product?.vc?.cateIds?.at(-1) ?? '') === '16806';
+export const isToothpasteProduct = (product) => ['牙膏', '婴童牙膏'].includes(product?.leafCategory)
+  || ['16806', '29624'].includes(String(product?.vc?.cateIds?.at(-1) ?? ''));
 
 function readSuitableWeight(value) {
   const text = toHalfWidth(value).trim();

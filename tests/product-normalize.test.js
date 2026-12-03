@@ -263,6 +263,33 @@ test('牙膏备案栏的条形码和型号仅保留在原始数据中，待核�
   assert.equal(normalizeProduct({ params: [[name, '国药准字H20200001']] }).params[0].value, '国药准字H20200001');
 });
 
+test('婴童牙膏也会排除备案号栏的条码占位，并按实际包装补规格', () => {
+  const name = '批准文号/备案编号';
+  const raw = {
+    skuId: '100000120012',
+    domTitle: '测试品牌儿童牙膏香橙味65g*2支',
+    brandText: '测试品牌',
+    packList: '儿童牙膏65g*2、牙刷*1',
+  };
+  const categories = [
+    { crumbs: ['母婴', '婴童洗护', '婴童口腔护理', '婴童牙膏', '测试品牌'] },
+    { wareInfo: { category_id: '13289', category_id4: '29624' } },
+  ];
+  const upcPlaceholder = '6901234567892';
+  const filing = '粤国牙膏网备字2025001234';
+  for (const category of categories) {
+    const params = [[name, upcPlaceholder], [name, filing]];
+    const product = normalizeProduct({ ...raw, ...category, params });
+    const values = Object.fromEntries(product.params.map(({ name, value }) => [name, value]));
+    assert.equal(values[name], filing);
+    assert.equal(values['包装规格'], '2支');
+    assert.equal(values['总净含量'], '130g');
+    const legacy = withCollectedParams({ ...product, params: [{ name, value: upcPlaceholder }] });
+    assert.equal(legacy.params.some((p) => p.name === name), false);
+    assert.ok(collectWarnings(legacy).some((warning) => warning.includes('未采集到有效的牙膏备案编号')));
+  }
+});
+
 test('upc_code 缺失或不是 8~14 位数字时 upc 为空', () => {
   for (const wareInfo of [{ upc_code: '' }, { upc_code: '无' }, { upc_code: '123' }, {}, undefined]) {
     assert.equal(normalizeProduct({ ...legacyRaw, wareInfo }).upc, '', JSON.stringify(wareInfo));
