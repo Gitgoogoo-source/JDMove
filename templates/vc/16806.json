@@ -20,7 +20,7 @@
   "interpretation": "该类目经营牙膏品类商品，包括牙膏、美白牙膏、含氟牙膏、抗敏感牙膏、中草药牙膏、一次性包装牙膏等商品。该类目为实物类目，仅可挂靠实物商品。",
   "publishCategoryId": "16806",
   "publishCategoryName": "牙膏",
-  "capturedAt": "2026-11-09T12:39:40.797Z",
+  "capturedAt": "2026-12-03T07:14:15.944Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -129,6 +129,11 @@
       "field": "rectangleImageList",
       "title": "长图",
       "type": "VcImageUpload"
+    },
+    {
+      "field": "ggtImage",
+      "title": "规格图",
+      "type": "ShopPrefillImage"
     },
     {
       "field": "transparentImageList",
@@ -893,57 +898,6 @@
       "group": "必填属性"
     },
     {
-      "field": "231035",
-      "title": "总净含量",
-      "type": "ShopAttrMultiInputUnit",
-      "required": true,
-      "options": [
-        {
-          "label": "",
-          "value": ""
-        }
-      ],
-      "segments": [
-        {
-          "name": "",
-          "units": [
-            "g",
-            "ml"
-          ]
-        }
-      ],
-      "group": "必填属性"
-    },
-    {
-      "field": "231034",
-      "title": "总净含量",
-      "type": "ShopAttrSelect",
-      "required": true,
-      "options": [
-        {
-          "label": "40g及以下",
-          "value": "1315685"
-        },
-        {
-          "label": "41-90g",
-          "value": "1315686"
-        },
-        {
-          "label": "91-140g",
-          "value": "1315687"
-        },
-        {
-          "label": "141-200g",
-          "value": "1315688"
-        },
-        {
-          "label": "201g及以上",
-          "value": "1315689"
-        }
-      ],
-      "group": "必填属性"
-    },
-    {
       "field": "127384",
       "title": "功效",
       "type": "ShopAttrMultiSelect",
@@ -1130,6 +1084,27 @@
         }
       ],
       "group": "重要属性"
+    },
+    {
+      "field": "231035",
+      "title": "总净含量",
+      "type": "ShopAttrMultiInputUnit",
+      "options": [
+        {
+          "label": "",
+          "value": ""
+        }
+      ],
+      "segments": [
+        {
+          "name": "",
+          "units": [
+            "g",
+            "ml"
+          ]
+        }
+      ],
+      "group": "其他属性"
     }
   ]
 }

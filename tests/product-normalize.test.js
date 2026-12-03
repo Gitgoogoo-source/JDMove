@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collectWarnings, normalizeProduct, validateProduct } from '../src/shared/product-normalize.js';
+import { collectWarnings, normalizeProduct, validateProduct, withCollectedParams } from '../src/shared/product-normalize.js';
 
 const legacyRaw = {
   url: 'https://item.jd.com/100001.html',
@@ -235,6 +235,32 @@ test('按明确的备案或注册编号补化妆品类型，保留原值并跳�
 test('取 wareInfoReadMap.upc_code 作为商品条形码', () => {
   const p = normalizeProduct({ ...legacyRaw, wareInfo: { shelf_life: '364', upc_code: '6914973609563' } });
   assert.equal(p.upc, '6914973609563');
+});
+
+test('牙膏备案栏的条形码和型号仅保留在原始数据中，待核对当前规格', () => {
+  const name = '批准文号/备案编号';
+  const raw = {
+    skuId: '100415614536',
+    crumbs: ['个人护理', '口腔护理', '牙膏', '纳爱斯'],
+    brandText: '纳爱斯',
+    wareInfo: { category_id: '16806', brand_id: '60172', upc_code: '100415614536' },
+  };
+  for (const value of ['6910019035273', '修护牙釉质']) {
+    const input = { ...raw, params: [[name, value]] };
+    const product = normalizeProduct(input);
+    assert.deepEqual(product.params, []);
+    assert.equal(product.upc, '');
+    assert.match(collectWarnings(product)[0], /未采集到有效的牙膏备案编号/);
+    assert.equal(input.params[0][1], value);
+    assert.deepEqual(withCollectedParams({ ...product, params: [{ name, value }] }).params, []);
+  }
+  const selected = normalizeProduct({
+    ...raw,
+    params: [[name, '修护牙釉质'], [name, '浙国牙膏网备字 2026000075 6910019035273、浙国牙膏网备字2026000076']],
+  });
+  assert.equal(selected.params[0].value, '浙国牙膏网备字2026000075 浙国牙膏网备字2026000076');
+  assert.deepEqual(collectWarnings(selected), []);
+  assert.equal(normalizeProduct({ params: [[name, '国药准字H20200001']] }).params[0].value, '国药准字H20200001');
 });
 
 test('upc_code 缺失或不是 8~14 位数字时 upc 为空', () => {

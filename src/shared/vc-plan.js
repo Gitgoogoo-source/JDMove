@@ -408,18 +408,22 @@ function planWarnings({ props, erp, prices, unit, upc, dangerGoods }) {
 }
 
 /**
- * @param {{product: object, edits?: object, settings: object, schema: {attrs?: object[], titleRules?: object}, template?: object|null, localImages?: object|null}} input
+ * @param {{product: object, edits?: object, settings: object, schema: {attrs?: object[], skuAttrs?: object[], titleRules?: object}, template?: object|null, localImages?: object|null}} input
  *   schema：发布页上读到的表单结构（属性以它为准）；template：上架模板（长宽高/毛重的上下限）
  */
 export function buildVcPublishPlan({ product, edits = {}, settings, schema, template = null, localImages = null }) {
   const pre = vcPreflight({ product, edits, settings, schema, template, localImages });
   const { attrDefaults, overrides, source, defaults } = propSource(product, edits, settings);
-  const skuAttrs = vcTemplateSkuAttrs(template);
+  const skuAttrs = schema?.skuAttrs ?? vcTemplateSkuAttrs(template);
   const shelfInSku = skuAttrs.find((attr) => attr.title === '保质期' && attr.kind === 'numbers');
   // 实时模板有时仍在商品属性里声明已下沉的保质期。实际抽屉和页面校验会在识图后检查此项。
   const pageAttrs = (schema?.attrs ?? []).map((attr) => shelfInSku?.field === attr.field && settings.publish.fillSkuAttrs
     ? { ...attr, required: false } : attr);
   const props = buildPropPlan(pageAttrs, source, { defaults });
+  const addresses = pageAttrs.filter((attr) => attr.type === 'ShopAttrAddress').flatMap(({ field, title }) => {
+    const picked = findSourceValue(title, source);
+    return picked?.value ? [{ field, title, value: String(picked.value) }] : [];
+  });
   // 属性以发布页上实际读到的为准：模板里的属性检查结果换成页面的
   const blockers = [
     ...pre.blockers.filter((b) => !b.startsWith(PROP_BLOCKER_PREFIX)),
@@ -435,6 +439,8 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
   const prices = vcPrices(edits);
   // VC 不用默认 UPC：同一个条码填到所有商品上会被判重码，入仓还要贴码
   const upc = normalizeUpc(edits.upc) || productUpc(product);
+  const shortTitle = String(product.vc?.shortTitle ?? '').trim();
+  const standardName = vcManualTitle(shortTitle, brandTitle);
   const { mainImageUrls, detailImageUrls } = publishImagePlan({ product, edits, settings, localImages });
   const flavor = skuFlavorFromSpec(product, skuAttrs);
   const skuAttrValues = skuAttrValueMap({
@@ -463,6 +469,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
     // 按页面格式转好的字符串，页面脚本原样写入（不写数字：数字会被保存接口拒收）
     form: form.entries,
     props,
+    addresses,
     images: {
       mainImageUrls, detailImageUrls,
       transparentUrl: localImages?.transparentUrl ?? null,
@@ -470,7 +477,7 @@ export function buildVcPublishPlan({ product, edits = {}, settings, schema, temp
       aiRecUrl: mainImageUrls[0] ?? null,
       local: Boolean(localImages?.mainImageUrls),
     },
-    sku: { ...sku, upc },
+    sku: { ...sku, upc, shortTitle, standardName },
     skuAttrValues,
     skuQuantityFields: skuQuantityFields(quantityAttrs, skuAttrValues, skuAttrUnits),
     // 清单已确定单件，包装单位未知时，用京麦当前行的标准产品匹配结果来补充。

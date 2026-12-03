@@ -24,6 +24,8 @@ const TOOTHPASTE_BUNDLE_PREFIX = /([2-9]|[1-9]\d+)\s*(支)装?\s*$/;
 const TOOTHPASTE_TRAILING_COUNT = /(?<![\d.])([1-9]\d*)\s*(支)装?$/;
 const TOOTHPASTE_ACCESSORY_WORD = /牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器/;
 const TOOTHPASTE_TRAILING_ACCESSORY = /(?:\s*[+＋]\s*|\s*(?:另|再)?[赠送]\s*)(?:(?:\d+\s*[支把个盒套]?)?[\u4e00-\u9fffA-Za-z]*?(?:牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器)(?:\s*[*×x]?\s*\d+\s*[支把个盒套]?)?)\s*$/i;
+const PACKAGING_ONLY = /^(?:外包装|包装盒|包装袋|礼盒)\s*[*×x]\s*[1-9]\d*\s*[个件盒袋]?$/i;
+const ORAL_CARE_COUNT = /^(?:牙膏|牙刷)\s*[*×x]\s*([1-9]\d*)\s*支?$/i;
 const POD_UNSAFE = /[+＋赠送]|\d\s*[-~～至到]\s*\d/;
 const POD_MULT_RE = /(?<![\d.])([1-9]\d*)\s*颗\s*[*×x]\s*([1-9]\d*)(?!\s*(?:mg|毫克|kg|千克|公斤|斤|g|克|ml|毫升|l|升|[\d.]))/gi;
 const POD_COUNT_RE = /(?<![\d.])([1-9]\d*)\s*颗/g;
@@ -36,6 +38,9 @@ const POD_UNIT_PATTERNS = [
 const PERIOD_WEIGHT_RE = /(?<![\d.])(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\d+)?)\s*(斤|kg|公斤)(?![a-z])/gi;
 const PERIOD_SIZE_RE = /(?:^|[\s,，/【\[(])(XXS|XS|S-M|M-L|L-XL|XL-XXL|XXL|2XL|XL|S|M|L|均码)(?:码)?(?=$|[\s,，/】\])])/gi;
 const hasMeasure = (text) => [...String(text ?? '').matchAll(MEASURE)].length > 0;
+
+export const isToothpasteProduct = (product) => product?.leafCategory === '牙膏'
+  || String(product?.vc?.cateIds?.at(-1) ?? '') === '16806';
 
 function readSuitableWeight(value) {
   const text = toHalfWidth(value).trim();
@@ -154,9 +159,13 @@ function readSize(value, corroboratingList, { toothpaste = false, allowTrailingC
     // 清单已列明数量。“【280g×2】石榴+椰香”里加号后的名称不是另一项计量。
     if (matches.length === 1 && /[】\]]/.test(tail)) checked = checked.replaceAll('+', '');
     if (corroboratingList.multiLine && !last && !UNSAFE.test(text.replaceAll('+', '')) && ![...text.matchAll(COUNTED_CONTAINER)].length) return undefined;
+    // 清单已有件数，无数字的括号内容只是香型名称，如“【双柚+白茶】”。
+    if (toothpaste && !last) checked = checked.replace(/【[^】\d]*】|\[[^\]\d]*\]/g, (label) => label.replaceAll('+', ''));
   }
   if (UNSAFE.test(checked)) return null;
   if (!last) {
+    const oralCare = text.match(ORAL_CARE_COUNT);
+    if (oralCare) return { count: Number(oralCare[1]), container: '支' };
     const bare = text.match(PACK_COUNT);
     const count = bare?.[2]
       ? bare
@@ -191,12 +200,16 @@ const sameSize = (a, b) => a.n === b.n && a.unit === b.unit;
 
 // 同规格组合可以逐行列出，也可以用加号连接。加号分隔的每项没有乘数时各为一件。
 function readPackList(value, { toothpaste = false } = {}) {
-  const text = toHalfWidth(value);
+  const source = toHalfWidth(value).trim();
+  const rawParts = source.split(/[+、,;\r\n]+/).map((p) => p.trim()).filter(Boolean);
+  const itemParts = rawParts.filter((p) => !PACKAGING_ONLY.test(p));
+  if (!itemParts.length) return undefined;
+  // 清单把商品和外包装分别计数时，规格只计算商品。
+  const text = itemParts.length === 1 && rawParts.length > 1 ? itemParts[0] : source;
   if (toothpaste) {
-    const rawParts = text.trim().split(/[+、,;\r\n]+/).map((p) => p.trim()).filter(Boolean);
-    if (rawParts.length > 1) {
+    if (itemParts.length > 1) {
       const isAccessory = (p) => TOOTHPASTE_ACCESSORY_WORD.test(p) && !/牙膏/.test(p) && !hasMeasure(p);
-      const mainParts = rawParts.filter((p) => !isAccessory(p));
+      const mainParts = itemParts.filter((p) => !isAccessory(p));
       if (!mainParts.length) return null;
       if (mainParts.length === 1) return readSize(mainParts[0], null, { toothpaste: true });
       const sizes = mainParts.map((p) => readSize(p, null, { toothpaste: true }));
@@ -302,7 +315,7 @@ export function withPackListParams(product) {
   const needsPerItem = ['磨砂膏', '洗洁精', '爆炸盐/校服净/漂白/彩漂'].includes(product.leafCategory) || ['34485', '15930', '22280'].includes(leafId);
   const soap = product.leafCategory === '普通洗衣皂' || leafId === '15926';
   const detergent = product.leafCategory === '普通洗衣液' || leafId === '15924';
-  const toothpaste = product.leafCategory === '牙膏' || leafId === '16806';
+  const toothpaste = isToothpasteProduct(product);
   const pods = product.leafCategory === '洗衣凝珠' || leafId === '21488';
   const periodPants = ['日安裤/安睡裤', '日安裤', '安睡裤'].includes(product.leafCategory)
     || ['21489', '44177', '44178'].includes(leafId)

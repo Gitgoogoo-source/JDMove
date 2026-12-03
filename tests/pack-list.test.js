@@ -123,6 +123,21 @@ test('所选规格、清单与参数独立出现，或者互相印证时都能�
     { 总净含量: '4kg', 包装规格: '2袋' });
 });
 
+test('口腔护理包装清单只计算内装商品，牙膏按所选规格补净含量', () => {
+  const attrs = (category, packList, spec) => Object.fromEntries(withPackListParams({
+    packList, vc: { cateIds: [category], saleAttrs: [{ name: '香型规格', value: spec }] },
+  }).params?.map(({ name, value }) => [name, value]) ?? []);
+  assert.deepEqual(attrs('16806', '牙膏*2，礼盒*1', '田嘉瑞明星同款【双柚+白茶】'), {
+    包装数量: '2支', 包装规格: '2支',
+  });
+  assert.deepEqual(attrs('16806', '牙膏*1、包装盒*1', '【修护牙釉质】海角雪松香型100g'), {
+    总净含量: '100g', 包装数量: '1支', 包装规格: '1支',
+  });
+  assert.deepEqual(attrs('16809', '外包装*1+牙刷*1', '【宽头刷毛】软毛牙刷 1支'), { 包装规格: '1支' });
+  assert.deepEqual(attrs('16806', '牙膏*2，礼盒*1', '100g×1支'), {});
+  assert.deepEqual(attrs('16806', '礼盒*1', '【双柚+白茶】'), {});
+});
+
 test('页面采集入口按标签读取高亮卡片和普通参数行，并保留直接标注的值', async () => {
   const row = (fields) => ({ querySelector: (sel) => {
     const key = sel.split(', ').find((s) => fields[s]);

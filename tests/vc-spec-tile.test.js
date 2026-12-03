@@ -510,6 +510,25 @@ test('SKU 多选抽屉保留选项名里的斜杠（护色/增艳、去污/去�
   assert.deepEqual(sepMulti.tags.children.map((t) => t.textContent), ['除菌', '除螨']);
 });
 
+test('SKU 虚拟多选筛选后忽略复用复选框的旧 checked，逐项选择源功效', async () => {
+  const labels = ['清新口气', '防蛀', '多效护理', '抗敏感'];
+  const multi = multiSelect(labels, ['清新口气']);
+  for (const option of multi.popup.children) {
+    const checkbox = option.querySelector('input.jd-checkbox__original');
+    checkbox.checked = true;
+    let selected = false;
+    option.getAttribute = (key) => key === 'aria-selected' ? String(selected) : null;
+    option.onClick = () => {
+      selected = true;
+      multi.tags.append(el('span.jd-select-v2__tags-text', { ownText: option.textContent }));
+    };
+  }
+  const page = skuDrawer([skuField('功效', multi.control)], [multi.popup]);
+  const result = await load(page).vcFillSkuAttrs({ values: { 功效: '防蛀 多效护理 抗敏感' } });
+  assert.equal(result.confirmed, true);
+  assert.deepEqual(multi.tags.children.map((tag) => tag.textContent), labels.slice(1));
+});
+
 test('SKU 保质期兜底读取 features.sldays 字段，且 22280 漂白液可从标准产品升级 1瓶', async () => {
   const pack = quantityPopover('', ['瓶', '罐', '袋', '桶', '件'], '瓶');
   const shelf = quantityPopover('', ['天', '个月', '年'], '年');

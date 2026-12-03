@@ -154,11 +154,11 @@
   }
 
   /**
-   * @param {{fields: {field: string, label: string}[]}} input 插件写过的字段
-   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, title?: string, skuNames?: string[], error?: string}>}
+   * @param {{fields?: {field: string, label: string}[], skuUpc?: string, shortTitle?: string}} input 插件写过的字段和当前 SKU 数据
+   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, title?: string, skuNames?: string[], standardMismatch?: boolean, shortTitleMismatch?: boolean, error?: string}>}
    *   brandTitle：标题前面的品牌名；problems：插件写过、但提交数据里变成带小数数字的字段；floats：提交数据里所有带小数的数字（只提醒）
    */
-  async function vcPayloadCheck({ fields = [] } = {}) {
+  async function vcPayloadCheck({ fields = [], skuUpc = '', shortTitle = '' } = {}) {
     // setValue 之后表单数据要到下一轮才同步进 convertData（实测立刻调用读到的全是 null）
     await sleep(PAYLOAD_SYNC_MS);
     const setup = publishProductSetup();
@@ -174,13 +174,16 @@
       .map(({ field, label }) => [label, getPath(data, field)])
       .filter(([, v]) => typeof v === 'number' && !Number.isInteger(v))
       .map(([label, v]) => `${label}=${v}（数字）`);
+    const rows = Array.isArray(data?.skus) ? data.skus : [];
     return {
       ok: problems.length === 0,
       problems,
       floats: floatPaths(data),
       brandTitle: data?.productTitle?.titleBrandName ?? titleBrandName(),
       title: data?.productTitle?.title,
-      skuNames: Array.isArray(data?.skus) ? data.skus.map((sku) => sku?.skuName ?? '') : [],
+      skuNames: rows.map((sku) => sku?.skuName ?? ''),
+      standardMismatch: rows.some((sku) => standardProductMismatch(sku, skuUpc)),
+      shortTitleMismatch: Boolean(shortTitle && rows.some((sku) => skuShortTitles(sku).some((value) => value !== shortTitle))),
     };
   }
 
@@ -359,11 +362,69 @@
   const cellOf = (tr, componentName, tag = 'input, textarea') =>
     qsa(tag, tr).find((el) => componentChain(el, 3).includes(componentName)) || null;
 
+  function standardProductCodes(row) {
+    const linked = row?.upcSpuVO?.upcInfoList ?? row?.standProductData?.upcSpuVO?.upcInfoList;
+    return (Array.isArray(linked) ? linked : []).map((value) => String(value?.upcCode || '').trim()).filter(Boolean);
+  }
+
+  function standardProductMismatch(row, upc) {
+    if (!upc || (!Number(row?.currencySpuId) && !row?.skuSpuKeyAttrVal)) return false;
+    const codes = standardProductCodes(row);
+    return codes.length > 0 && !codes.includes(upc);
+  }
+
+  function skuShortTitles(row) {
+    return [
+      row?.shortTitle, row?.skuFeatures?.shortTitle, row?.['skuFeatures.shortTitle'], row?.skuTag?.shortTitle,
+      Array.isArray(row?.features) ? row.features.find((feature) => feature?.key === 'shortTitle')?.value : '',
+    ].filter((value) => typeof value === 'string' && value);
+  }
+
+  function syncShortTitle(row, shortTitle) {
+    if (!row || (row['features.shortTitle'] ?? row.skuFeatures?.shortTitle) !== shortTitle) return;
+    // 短标题输入更新 features.shortTitle，识图曾写入的旧字段也会随商品一起提交。
+    if (Object.hasOwn(row, 'shortTitle')) row.shortTitle = shortTitle;
+    if (Object.hasOwn(row, 'skuFeatures.shortTitle')) row['skuFeatures.shortTitle'] = shortTitle;
+    if (row.skuFeatures && Object.hasOwn(row.skuFeatures, 'shortTitle')) row.skuFeatures.shortTitle = shortTitle;
+    if (row.skuTag && Object.hasOwn(row.skuTag, 'shortTitle')) row.skuTag.shortTitle = shortTitle;
+  }
+
+  /** 识图可能关联同产品的其他包装。只选择和采集短标题完全相符、且条码回读一致的标准商品。 */
+  async function vcAlignSkuStandard({ name, upc, rowIndex = 0 } = {}) {
+    const current = () => vcSkuTableData()?.[rowIndex];
+    if (!standardProductMismatch(current(), upc)) return { ok: true };
+    const original = current()?.skuSpuKeyAttrVal || '';
+    const error = `图片识别关联的标准商品「${original}」与当前 SKU 条形码 ${upc} 不一致，请核对 SKU 表里的标准产品关键属性`;
+    const tr = vcSkuRows()[rowIndex];
+    const select = tr?.querySelector('.shop-standard-product-attributes .standard-select-shadow');
+    const wanted = norm(name);
+    if (!select || !wanted) return { ok: false, error };
+
+    const popup = () => qsa('.standard-product-attributes-select').find(visible);
+    select.scrollIntoView({ block: 'center', inline: 'center' });
+    click(select);
+    const list = await waitFor(popup, { timeout: 2500 });
+    if (!list) return { ok: false, error };
+    const options = qsa('li.jd-select-dropdown__item', list)
+      .filter((option) => visible(option) && !option.classList.contains('is-disabled') && norm(textOf(option)) === wanted);
+    if (options.length !== 1) {
+      click(select);
+      return { ok: false, error };
+    }
+    options[0].scrollIntoView({ block: 'nearest' });
+    click(options[0]);
+    const matched = await waitFor(() => {
+      const row = current();
+      return norm(row?.skuSpuKeyAttrVal) === wanted && standardProductCodes(row).includes(upc);
+    }, { timeout: 5000, interval: 150 });
+    return matched ? { ok: true, matched: current().skuSpuKeyAttrVal } : { ok: false, error };
+  }
+
   /**
-   * 第 rowIndex 行的商品名称、商品条形码
+   * 第 rowIndex 行的商品名称、短标题和商品条形码
    * @returns {Promise<{ok: boolean, errors: string[], upcNotice: string}>} upcNotice：页面对条形码的提示（如重码，可正常发品）
    */
-  async function vcSetSkuRow({ rowIndex = 0, name, upc }) {
+  async function vcSetSkuRow({ rowIndex = 0, name, upc, shortTitle }) {
     const tr = vcSkuRows()[rowIndex];
     if (!tr) return { ok: false, errors: [`找不到 SKU 表第 ${rowIndex + 1} 行`], upcNotice: '' };
     tr.scrollIntoView({ block: 'center' });
@@ -375,6 +436,13 @@
       const data = vcSkuTableData();
       if (data && data[rowIndex] && data[rowIndex].skuName !== name) errors.push('商品名称没有写进去');
     } else if (name) errors.push('找不到商品名称输入框');
+    const shortBox = shortTitle && cellOf(tr, 'VcShortTitle');
+    if (shortBox) {
+      commitInput(shortBox, shortTitle);
+      await sleep(200);
+      if (shortBox.value !== shortTitle) errors.push('商品短标题没有写进去');
+      else syncShortTitle(vcSkuTableData()?.[rowIndex], shortTitle);
+    }
     let upcNotice = '';
     const upcBox = qsa('input', tr).find((i) => UPC_PLACEHOLDER_RE.test(i.placeholder || ''));
     if (upc && upcBox) {
@@ -567,6 +635,7 @@
     vcPayloadCheck,
     vcSetErp,
     vcValidate,
+    vcAlignSkuStandard,
     vcSetSkuRow,
     vcSkuRowState,
   });

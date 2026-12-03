@@ -195,6 +195,24 @@
     };
   }
 
+  function attributeFields(groups) {
+    return groups.flatMap((g) => (g.children ?? []).map((c) => {
+      const p = c.props ?? {};
+      const rule = p.rule ?? {};
+      return {
+        field: String(c.field),
+        title: c.title || '',
+        type: c.type,
+        kind: attrKind(c),
+        required: Boolean(rule.required || p.required === true || c.extra?.required === true || c.validate?.some((v) => v?.required === true)),
+        suffix: p.suffix || '',
+        maxLength: rule.max || 0,
+        options: Array.isArray(p.options) ? p.options.map((o) => ({ label: o.label, value: String(o.value) })) : [],
+        segments: numberSegments(c),
+      };
+    }));
+  }
+
   async function getFormSchema() {
     const api = getFApi();
     if (!api) return { ok: false, error: '发布页表单未就绪' };
@@ -207,26 +225,18 @@
         return typeof name === 'string' && (!rule || (Number(rule.productNameLength) > 0 && typeof rule.distZhChar === 'boolean'));
       }, { timeout: 2500, interval: 100 });
     }
-    const groups = api.getRule('productProp')?.props?.template ?? [];
-    const attrs = groups.flatMap((g) =>
-      (g.children || []).map((c) => {
-        const p = c.props || {};
-        const rule = p.rule || {};
-        return {
-          field: String(c.field),
-          title: c.title || '',
-          type: c.type,
-          kind: attrKind(c),
-          required: !!rule.required,
-          suffix: p.suffix || '',
-          maxLength: rule.max || 0,
-          options: (p.options || []).map((o) => ({ label: o.label, value: String(o.value) })),
-          segments: numberSegments(c),
-        };
-      }),
-    );
+    const attrs = attributeFields(api.getRule('productProp')?.props?.template ?? []);
+    const skuGroups = api.getRule('skus')?.props?.skuTables?.flatMap((table) => table.children ?? [])
+      .find((column) => column.field === 'skuProps')?.children;
     const brandTitle = api.getValue('productTitle')?.titleBrandName;
-    return { ok: true, attrs, fields, titleRules: getTitleRules(api), brandTitle: typeof brandTitle === 'string' ? brandTitle.trim() : undefined };
+    return {
+      ok: true,
+      attrs,
+      ...(Array.isArray(skuGroups) && { skuAttrs: attributeFields(skuGroups) }),
+      fields,
+      titleRules: getTitleRules(api),
+      brandTitle: typeof brandTitle === 'string' ? brandTitle.trim() : undefined,
+    };
   }
 
   // ---------- 商品属性 ----------
@@ -237,6 +247,63 @@
     const after = api.getValue('productProp') || {};
     const failed = Object.keys(values).filter((k) => JSON.stringify(after[k]) !== JSON.stringify(values[k]));
     return { ok: failed.length === 0, failed };
+  }
+
+  const regionName = (value) => norm(value).replace(/(?:特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|省|市)$/, '');
+
+  function addressLoader(field) {
+    const input = document.querySelector(`.field-${CSS.escape(field)} .shop-address-area .jd-cascader input`);
+    if (!input || input.disabled) return null;
+    let component = input.__vueParentComponent;
+    while (component && (component.type.name || component.type.__name) !== 'JdCascader') component = component.parent;
+    return component?.props?.props?.lazyLoad;
+  }
+
+  function loadRegions(load, level, data) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve([]), 3000);
+      const done = (list) => {
+        clearTimeout(timer);
+        resolve(Array.isArray(list) ? list : []);
+      };
+      Promise.resolve().then(() => load({ level, data }, done)).catch(() => done([]));
+    });
+  }
+
+  async function findRegionPath(load, name) {
+    const match = (list) => list.filter((entry) => entry?.leaf && entry.id != null && regionName(entry.name) === name);
+    const roots = await loadRegions(load, 0, null);
+    const direct = match(roots);
+    if (direct.length) return direct.length === 1 ? [direct[0].id] : null;
+    const paths = [];
+    for (const root of roots) {
+      if (root?.leaf || root?.id == null) continue;
+      const options = match(await loadRegions(load, 1, root));
+      paths.push(...options.map((region) => [root.id, region.id]));
+    }
+    return paths.length === 1 ? paths[0] : null;
+  }
+
+  /** 用发布页级联选择器自己的选项读取地区路径，只写匹配到的唯一末级地区。 */
+  async function setAddressProps(addresses) {
+    const api = getFApi();
+    const filled = [];
+    const failed = [];
+    for (const { field, title, value } of addresses) {
+      const wanted = regionName(value);
+      const load = wanted && await waitFor(() => addressLoader(field), { timeout: 2500, interval: 100 });
+      const path = typeof load === 'function' ? await findRegionPath(load, wanted) : null;
+      if (!path) {
+        failed.push(title);
+        continue;
+      }
+      api.setValue('productProp', { ...api.getValue('productProp'), [field]: path });
+      const expected = JSON.stringify(path);
+      const accepted = await waitFor(() => JSON.stringify(api.getValue('productProp')?.[field]) === expected, { timeout: 1200, interval: 100 });
+      if (accepted) filled.push(field);
+      else failed.push(title);
+    }
+    return { filled, failed };
   }
 
   function collectErrors() {
@@ -263,6 +330,7 @@
     getTitleRules,
     getFormSchema,
     setProps,
+    setAddressProps,
     collectErrors,
   });
 })();

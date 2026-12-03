@@ -89,9 +89,12 @@ async function fillFields(tabId, plan, log, timer) {
     log(erp.people.join('，'));
   }
   const props = await callVcBackend(tabId, 'setProps', plan.props.values);
+  const addresses = plan.addresses.length ? await callVcBackend(tabId, 'setAddressProps', plan.addresses) : null;
   timer.lap('属性');
   if (!props?.ok) log(`部分属性写入异常：${props?.failed?.join(',')}`);
-  const unmatched = plan.props.report.filter((r) => r.status === 'unmatched' || (r.status === 'missing' && r.value == null));
+  const filledAddresses = new Set(addresses?.filled ?? []);
+  const unmatched = plan.props.report.filter((r) => !filledAddresses.has(r.field)
+    && (r.status === 'unmatched' || (r.status === 'missing' && r.value == null)));
   if (unmatched.length) log(`未填属性：${unmatched.map((r) => r.title).join('、')}`);
   return {};
 }
@@ -167,6 +170,12 @@ async function fillDescription(tabId, plan, settings, log, { timer, images }) {
 
 /** SKU 表（单行）：规格（选填，填不好跳过）→ 商品名称、条形码 → SKU属性（必填） */
 async function fillSku(tabId, plan, settings, log, timer) {
+  const { shortTitle, upc, standardName } = plan.sku;
+  if (upc) {
+    const standard = await callVcBackend(tabId, 'vcAlignSkuStandard', { name: standardName, upc });
+    if (!standard?.ok) return stop('need_action', standard?.error || '未能核对京麦标准商品与当前 SKU 的条形码');
+    if (standard.matched) log(`标准商品按当前 SKU 条形码核对：${standard.matched}`);
+  }
   const ctx = { values: plan.skuAttrValues, units: plan.skuAttrUnits, desc: plan.sku.spec.desc };
   if (plan.sku.spec.text) {
     const spec = await callVcBackend(tabId, 'vcFillSpec', { ...ctx, specValues: plan.sku.specValues, specText: plan.sku.spec.text });
@@ -174,7 +183,7 @@ async function fillSku(tabId, plan, settings, log, timer) {
     if (spec?.confirmed) log(`规格：已填写 ${spec.filled.join('、')}`);
     else log(`规格没有填好（${drawerNote(spec) || '抽屉没有关上'}），单规格商品跳过规格栏`);
   }
-  const row = await callVcBackend(tabId, 'vcSetSkuRow', { name: plan.sku.name, upc: plan.sku.upc });
+  const row = await callVcBackend(tabId, 'vcSetSkuRow', { name: plan.sku.name, upc, ...(shortTitle && { shortTitle }) });
   timer.lap('SKU 商品名称/条形码');
   if (!row?.ok) return stop('failed', `SKU 表没有写好：${(row?.errors ?? []).join('；')}`);
   log(`SKU 商品名称：${plan.sku.name}`);
@@ -215,12 +224,18 @@ async function fillVcForm(tabId, plan, settings, log, ctx) {
  * 写成数字（尤其带小数）时保存接口返回“无效的字符串/数字，请核对后再试 [456]/[455]”
  */
 async function checkPayload(tabId, plan, log) {
-  const res = await callVcBackend(tabId, 'vcPayloadCheck', { fields: plan.form.map(({ field, label }) => ({ field, label })) });
+  const res = await callVcBackend(tabId, 'vcPayloadCheck', {
+    fields: plan.form.map(({ field, label }) => ({ field, label })),
+    skuUpc: plan.sku.upc,
+    shortTitle: plan.sku.shortTitle,
+  });
   if (res?.error) log(`提交数据检查：${res.error}`);
   if (res?.floats?.length) log(`提交数据里有带小数的数字（请留意保存结果）：${res.floats.join('、')}`);
   if (res && res.ok === false && res.problems?.length) {
     return stop('failed', `这些字段在提交数据里是带小数的数字，保存会被拒收（[455]/[456]）：${res.problems.join('、')}`);
   }
+  if (res?.standardMismatch) return stop('need_action', '京麦提交数据中的标准商品条形码与当前 SKU 不一致，请核对发布页');
+  if (res?.shortTitleMismatch) return stop('need_action', '京麦提交数据中的短标题与源商品不一致，请核对 SKU 表');
   if (plan.requestedName) {
     if (typeof res?.title !== 'string' || !res.skuNames?.length) {
       return stop('need_action', '京麦提交数据里读不到商品标题或 SKU 商品名称，请核对发布页');

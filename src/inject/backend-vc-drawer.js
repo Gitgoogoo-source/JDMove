@@ -347,10 +347,14 @@
         if (!hit) return false;
         const label = textOf(hit);
         const checkbox = hit.querySelector('input.jd-checkbox__original');
-        const isSelected = () => selected(label) || checkbox?.checked;
+        // 虚拟列表筛选会复用复选框 DOM。原生 checked 可能还是上一项的值，选项的 aria-selected 才随数据更新。
+        const hasAriaState = hit.getAttribute?.('aria-selected') != null;
+        const isSelected = () => selected(label) || (textOf(hit) === label && (
+          hasAriaState ? hit.getAttribute('aria-selected') === 'true' : checkbox?.checked
+        ));
         if (isSelected()) return true;
         const count = multi ? v2Count(box) : 0;
-        click(hit.querySelector('.jd-checkbox__label') || hit);
+        click(hasAriaState ? hit : hit.querySelector('.jd-checkbox__label') || hit);
         return Boolean(await waitFor(() => isSelected() || (multi && v2Count(box) > count), { timeout: 1200 }));
       };
       for (const want of choices) {

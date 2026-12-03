@@ -3,7 +3,7 @@ import { normalizeName, toHalfWidth } from './text.js';
 import { parsePrice } from './pricing.js';
 import { toOriginalImageUrl, jfsPathOf } from './url-utils.js';
 import { productUpc } from './sku-attrs.js';
-import { withPackListParams } from './pack-list.js';
+import { isToothpasteProduct, withPackListParams } from './pack-list.js';
 import { vcSourceInfo } from './vc-source.js';
 
 const NOISE_PARAMS = new Set(['商品编号', '店铺', '店铺名称'].map(normalizeName));
@@ -34,13 +34,14 @@ function dedupeImages(urls) {
   return out;
 }
 
-function normalizeParams(pairs) {
+function normalizeParams(pairs, { toothpaste } = {}) {
   const seen = new Set();
   const out = [];
   for (const pair of pairs ?? []) {
     const name = str(pair?.[0]).replace(/[：:]$/, '');
-    const value = str(pair?.[1]).replace(/\s+/g, ' ');
+    let value = str(pair?.[1]).replace(/\s+/g, ' ');
     const key = normalizeName(name);
+    if (toothpaste && COSMETIC_NUMBER_LABELS.has(key)) value = toothpasteFilingValue(value);
     if (!key || !value || NOISE_PARAMS.has(key) || seen.has(key)) continue;
     if (SHELF_LIFE_LABELS.has(key) && /^0+(?:\.0+)?\s*(?:天|日|个月|月|年)?$/.test(toHalfWidth(value))) continue;
     seen.add(key);
@@ -62,8 +63,18 @@ const COSMETIC_NUMBER_LABELS = new Set([
   '批准文号/备案编号', '批准文号', '备案编号', '化妆品备案编号', '化妆品注册证编号', '化妆品注册证号',
 ].map(normalizeName));
 // 国家药监局的化妆品与牙膏备案/注册编号规则。生产许可证号和新原料编号不表示成品类别。
-const ORDINARY_COSMETIC_NUMBER = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新](?:G妆网备字|国牙膏网?备字)\d{10}|国(?:妆|牙膏)网?备[进制]字(?:\([^()]+\))?\d{10})(?!\d)/i;
+const PROVINCES = '京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新';
+const TOOTHPASTE_FILING_PATTERN = `(?:[${PROVINCES}]国牙膏网?备字|国牙膏网?备[进制]字(?:\\s*\\([^()]+\\))?)\\s*\\d{10}(?!\\d)`;
+const TOOTHPASTE_FILING_NUMBER = new RegExp(TOOTHPASTE_FILING_PATTERN, 'g');
+const ORDINARY_COSMETIC_NUMBER = new RegExp(
+  `[${PROVINCES}]G妆网备字\\d{10}(?!\\d)|国妆网?备[进制]字(?:\\([^()]+\\))?\\d{10}(?!\\d)|${TOOTHPASTE_FILING_PATTERN}`, 'i',
+);
 const SPECIAL_COSMETIC_NUMBER = /国妆特(?:进|制)?字[GHJ]?\d{8,10}(?!\d)/i;
+
+function toothpasteFilingValue(value) {
+  const numbers = toHalfWidth(value).match(TOOTHPASTE_FILING_NUMBER) ?? [];
+  return [...new Set(numbers.map((number) => number.replace(/\s+/g, '')))].join(' ');
+}
 
 function childCosmeticParam(params, numbers) {
   if (params.some((p) => normalizeName(p?.name) === CHILD_COSMETIC_TYPE)) return null;
@@ -83,11 +94,18 @@ export function withCollectedParams(product) {
   if (!Array.isArray(params)) return enriched;
   const sku = str(enriched.skuId);
   // 部分京东商品把 SKU 编号当作登记证号的占位值。
-  let next = sku ? params.filter((p) => normalizeName(p?.name) !== '农药登记证号' || toHalfWidth(p.value).trim() !== sku) : params;
-  if (next.length === params.length) next = params;
-  const type = params.find((p) => normalizeName(p?.name) === COSMETIC_TYPE);
+  const toothpaste = isToothpasteProduct(enriched);
+  let next = params.flatMap((p) => {
+    const name = normalizeName(p?.name);
+    if (name === '农药登记证号' && sku && toHalfWidth(p.value).trim() === sku) return [];
+    if (!toothpaste || !COSMETIC_NUMBER_LABELS.has(name)) return [p];
+    const value = toothpasteFilingValue(p.value);
+    return value ? [value === p.value ? p : { ...p, value }] : [];
+  });
+  if (next.length === params.length && next.every((p, i) => p === params[i])) next = params;
+  const type = next.find((p) => normalizeName(p?.name) === COSMETIC_TYPE);
   const current = str(type?.value);
-  const numbers = params.filter((p) => COSMETIC_NUMBER_LABELS.has(normalizeName(p?.name))).map((p) => toHalfWidth(p.value).replace(/\s+/g, ''));
+  const numbers = next.filter((p) => COSMETIC_NUMBER_LABELS.has(normalizeName(p?.name))).map((p) => toHalfWidth(p.value).replace(/\s+/g, ''));
   const ordinary = numbers.some((value) => ORDINARY_COSMETIC_NUMBER.test(value));
   const special = numbers.some((value) => SPECIAL_COSMETIC_NUMBER.test(value));
   // 京东商品页有时写“非妆字号”，京麦只接受“非特殊化妆品”。用普通化妆品备案号确认后再换成后者。
@@ -95,7 +113,7 @@ export function withCollectedParams(product) {
     const value = { name: COSMETIC_TYPE, value: special ? '特殊化妆品' : '非特殊化妆品' };
     next = type ? next.map((p) => p === type ? value : p) : [...next, value];
   }
-  const child = childCosmeticParam(params, numbers);
+  const child = childCosmeticParam(next, numbers);
   if (child) next = [...next, child];
   return next === params ? enriched : { ...enriched, params: next };
 }
@@ -199,13 +217,15 @@ function sameBrand(a, b) {
  */
 export function normalizeProduct(raw = {}, opts = {}) {
   const pc = raw.pageConfig ?? null;
+  const crumbs = (raw.crumbs ?? []).map(str).filter(Boolean);
+  const vc = vcSourceInfo(raw.wareInfo);
+  const toothpaste = isToothpasteProduct({ leafCategory: crumbs.find((name) => name === '牙膏'), vc });
   // 页面参数在前：同名参数去重时保留页面上的写法
   const params = normalizeParams([
     ...(raw.params ?? []), ...readMapParams(raw.wareInfo), ['保质期', raw.detailShelfLife],
-  ]);
+  ], { toothpaste });
   const brandParam = params.find((p) => normalizeName(p.name) === '品牌');
   const pcImages = Array.isArray(pc?.imageList) ? pc.imageList : [];
-  const crumbs = (raw.crumbs ?? []).map(str).filter(Boolean);
   const skuId = str(raw.skuId || pc?.skuid);
   const allDims = withSelectedDims(fromColorSize(pc?.colorSize) ?? fromDomDims(raw.saleDims), raw.saleDims, skuId);
   const dims = opts.allVariants || allDims.variants.length === 0 ? allDims : onlyCurrent(allDims, skuId);
@@ -235,7 +255,7 @@ export function normalizeProduct(raw = {}, opts = {}) {
     // 没有条形码的商品 upc_code 是 SKU 编号本身，不能当条形码用
     upc: productUpc({ upc: raw.wareInfo?.upc_code, skuId, variants: allDims.variants }),
     // VC 自营发布用：四级类目、品牌 ID、型号、包装长宽高、毛重、质保（商品主数据里的值）
-    vc: vcSourceInfo(raw.wareInfo),
+    vc,
   });
 }
 
@@ -272,8 +292,11 @@ export function collectWarnings(p) {
   const fill = [hasCate ? '' : '类目ID路径', hasBrand ? '' : '品牌ID'].filter(Boolean).join('和');
   // 下架商品页本来就没有这些数据，重新采集也不会有
   const advice = p?.offShelf ? `已下架的商品页没有这些数据，发布前请在「编辑」中填写${fill}` : `发布前请重新采集，或在「编辑」中填写${fill}`;
+  const missingFiling = isToothpasteProduct(p) && !p.params?.some(({ name, value }) =>
+    COSMETIC_NUMBER_LABELS.has(normalizeName(name)) && toothpasteFilingValue(value));
   return [
     ...(missing.length ? [`没有读到源商品的${missing.join('和')}（商品页没有返回完整的商品数据），${advice}`] : []),
     ...(p?.offShelf ? [`源商品已下架（${p.offShelf}）：页面不显示价格和规格，请核对采集到的信息`] : []),
+    ...(missingFiling ? ['未采集到有效的牙膏备案编号，请核对当前规格的包装或详情图'] : []),
   ];
 }

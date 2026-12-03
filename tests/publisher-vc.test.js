@@ -61,6 +61,7 @@ function vcPage(overrides = {}) {
     setProps: { ok: true, failed: [] },
     vcPutImages: (args) => ({ ok: true, count: (args[0].images ?? []).length + (args[0].names ?? []).length, urls: [], errors: [] }),
     vcRecognize: { ok: true, textFilled: true, errors: [] },
+    vcAlignSkuStandard: { ok: true },
     setDescriptionHtml: { ok: true, length: 100 },
     vcFillSpec: { opened: true, confirmed: true, filled: ['产品描述', '层数', '规格'], missing: [], errors: [] },
     vcSetSkuRow: { ok: true, errors: [], upcNotice: '检测到条形码重复，可正常发品但入仓需贴码，重码商品有' },
@@ -148,7 +149,7 @@ test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按�
   const order = [...new Set(page.methods())];
   assert.deepEqual(order, [
     'vcStatus', 'vcCheckBrandAuth', 'getFormSchema', 'vcSetFields', 'vcSetErp', 'setProps', 'vcPutImages', 'vcRecognize', 'setDescriptionHtml',
-    'vcFillSpec', 'vcSetSkuRow', 'vcFillSkuAttrs', 'vcSkuRowState', 'vcValidate', 'vcPayloadCheck',
+    'vcAlignSkuStandard', 'vcFillSpec', 'vcSetSkuRow', 'vcFillSkuAttrs', 'vcSkuRowState', 'vcValidate', 'vcPayloadCheck',
   ]);
   assert.ok(!page.methods().includes('runAction'), '只填写不保存');
   const images = page.calls.filter((c) => c.method === 'vcPutImages').map((c) => c.args[0].field);
@@ -163,6 +164,28 @@ test('publishVcItem: 直接打开带品牌和末级类目的 VC 发布页，按�
   const erp = page.calls.find((c) => c.method === 'vcSetErp');
   assert.deepEqual(erp.args, [{ buyer: 'xudezhi.6', saler: 'xudezhi.6' }]);
   assert.ok(lines.some((l) => /入仓需贴码/.test(l)), '重码提示写进日志');
+});
+
+test('publishVcItem: 核对识图关联的标准商品，使用采集短标题和条码', async () => {
+  const page = vcPage({ vcAlignSkuStandard: { ok: true, matched: '抽纸36包' } });
+  installFakeChrome({ backend: page.backend });
+  const item = vcItem();
+  item.product.vc.shortTitle = '维达抽纸36包';
+  const logs = [];
+  const result = await publishVcItem(item, settings(), (line) => logs.push(line), { imageMakers: makers });
+  assert.equal(result.status, 'filled');
+  assert.deepEqual(page.calls.find((c) => c.method === 'vcAlignSkuStandard').args, [{ name: '抽纸36包', upc: item.product.upc }]);
+  assert.equal(page.calls.find((c) => c.method === 'vcSetSkuRow').args[0].shortTitle, '维达抽纸36包');
+  assert.ok(logs.some((line) => line.includes('标准商品按当前 SKU 条形码核对：抽纸36包')));
+});
+
+test('publishVcItem: 提交数据关联到其他条码的标准商品时保留表单，停止发布', async () => {
+  const page = vcPage({ vcPayloadCheck: { ok: true, standardMismatch: true } });
+  installFakeChrome({ backend: page.backend });
+  const result = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(result.status, 'need_action');
+  assert.match(result.message, /标准商品条形码与当前 SKU 不一致/);
+  assert.ok(!page.methods().includes('runAction'));
 });
 
 test('publishVcItem: 按本地主图顺序上传，单独上传已有透图，识别用本地首图', async () => {

@@ -362,6 +362,28 @@ test('洗洁精的保质期由 SKU 抽屉检查，只有采集到通用单件时
   assert.equal(edited.skuQuantityFields.numbers['保质期'], '5年');
 });
 
+test('发布计划以当前 SKU 控件为准，省略旧模板中的牙膏净含量区间', () => {
+  const net = { field: '231035', title: '总净含量', type: 'ShopAttrMultiInputUnit', segments: [{ name: '', units: ['g', 'ml'] }] };
+  const range = { field: '231034', title: '总净含量', type: 'ShopAttrSelect', options: [opt('41-90g', '1'), opt('91-140g', '2')] };
+  const input = {
+    product: { ...product(), params: [{ name: '总净含量', value: '100g' }] },
+    edits: { vc: PRICES }, settings: settings(), template: { skuProps: [net, range] }, localImages,
+  };
+  assert.equal(buildVcPublishPlan({ ...input, schema: { attrs: [] } }).skuQuantityFields.select['总净含量'], '91-140g');
+  const live = buildVcPublishPlan({ ...input, schema: { attrs: [], skuAttrs: [{ ...net, kind: 'numbers', required: false }] } });
+  assert.deepEqual(live.skuQuantityFields, { numbers: { 总净含量: '100g' }, select: {} });
+});
+
+test('发布计划把采集产地交给页面级联选择器填写', () => {
+  const origin = { field: '127385', title: '产地', type: 'ShopAttrAddress', kind: 'input' };
+  const plan = buildVcPublishPlan({
+    product: { ...product(), params: [{ name: '原产地', value: '浙江' }] },
+    edits: { vc: PRICES }, settings: settings(), schema: { attrs: [origin] }, localImages,
+  });
+  assert.deepEqual(plan.props.values, {});
+  assert.deepEqual(plan.addresses, [{ field: '127385', title: '产地', value: '浙江' }]);
+});
+
 test('vcActionLabel: VC 一律点“发布商品”，只填写不发布时不点按钮', () => {
   assert.equal(vcActionLabel('publish'), 'vc_publish');
   assert.equal(vcActionLabel('submit_on'), 'vc_publish');

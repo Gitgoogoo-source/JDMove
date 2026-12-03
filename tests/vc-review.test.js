@@ -480,7 +480,7 @@ test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总�
     upc: '6914973039001',
     vc: { cateIds: ['16750', '16755', '16806'], brandId: 100000, model: 'NM-1', lengthMm: 180, widthMm: 60, heightMm: 40, weightKg: 0.3 },
   };
-  for (const [label, extra, wantNet, wantRange, wantQty] of [
+  for (const [label, extra, wantNet, wantQty] of [
     [
       '100433048582 单支',
       {
@@ -493,7 +493,7 @@ test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总�
         ],
         variants: [{ skuId: '100433048582', values: { 香型规格: '【99%高纯小苏打】美白清新120g' } }],
       },
-      '120g', '91-140g', '1支',
+      '120g', '1支',
     ],
     [
       '100198929194 家庭6支880g',
@@ -508,7 +508,7 @@ test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总�
         ],
         variants: [{ skuId: '100198929194', values: { 香型规格: '【囤货全家福】小苏打6支共880g' } }],
       },
-      '880g', '201g及以上', '6支',
+      '880g', '6支',
     ],
     [
       '100004918208 海盐套装480g赠牙刷',
@@ -522,13 +522,15 @@ test('口腔护理（牙膏 16806 / 牙刷 16809）：单支、家庭多支总�
         ],
         variants: [{ skuId: '100004918208', values: { 香型规格: '【爆款套装】海盐160g*3支赠牙刷' } }],
       },
-      '480g', '201g及以上', '3支',
+      '480g', '3支',
     ],
   ]) {
     const rev = buildReview({ product: { ...tpBase, ...extra }, edits: PRICES, settings, template: toothpasteTpl });
     assert.equal(rev.ready, true, `${label}: ${JSON.stringify(rev.issues)}`);
-    assert.equal(byTitle(rev.skuAttrs, '总净含量', 'numbers').value, wantNet, label);
-    assert.equal(byTitle(rev.skuAttrs, '总净含量', 'select').value, wantRange, label);
+    const net = byTitle(rev.skuAttrs, '总净含量', 'numbers');
+    assert.equal(net.value, wantNet, label);
+    assert.equal(net.required, false);
+    assert.equal(byTitle(rev.skuAttrs, '总净含量', 'select'), undefined);
     assert.equal(byTitle(rev.skuAttrs, '包装数量').value, wantQty, label);
   }
 

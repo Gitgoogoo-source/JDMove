@@ -4,7 +4,7 @@ export const VC_CATALOG_URL = 'https://wares-jdm.jd.com/ware/wareList?businessMo
 const SKU_PER_QUERY = 10;
 const QUERY_WAIT_MS = 6000;
 
-/** 主世界：用「全部商品」的 SKU 编码查询，读取表格里的 skuInfoVOList。 */
+/** 主世界：用「全部商品」的 SKU 编码查询，从商品行或展开后的 SKU 行读取名称。 */
 export async function readCatalogNamesInPage(skus, waitMs) {
   if (location.hostname !== 'wares-jdm.jd.com' || location.pathname !== '/ware/wareList') return {};
   const timeout = Date.now() + waitMs;
@@ -39,8 +39,8 @@ export async function readCatalogNamesInPage(skus, waitMs) {
       if (component) {
         const rows = component.type?.name === 'JdProVTable' ? component.props?.data : null;
         for (const row of Array.isArray(rows) ? rows : []) {
-          const entries = row?.skuInfoVOList;
-          for (const entry of Array.isArray(entries) ? entries : []) {
+          const entries = Array.isArray(row?.skuInfoVOList) ? [row, ...row.skuInfoVOList] : [row];
+          for (const entry of entries) {
             const sku = String(entry?.skuId ?? '');
             const name = typeof entry?.skuName === 'string' ? entry.skuName : '';
             if (!wanted.has(sku) || !name.trim()) continue;
