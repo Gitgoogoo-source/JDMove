@@ -2,6 +2,7 @@
 // 每个京东分配的 SKU 一行；文件里原有的行原样保留（用户手动改过的也不动），按“商品编码sku”去重；
 // 用户自己加的列保留，缺了的标准列补在最后
 import { itemBrand } from './brand-folders.js';
+import { columnName } from './xlsx-write.js';
 
 export const MASTER_FILE_NAME = '上架总表.xlsx';
 export const MASTER_SHEET_NAME = '上架总表';
@@ -93,8 +94,74 @@ export function formatMasterTime(ms) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-const headerKey = (s) => clean(s).replace(/\s+/g, '').toLowerCase();
+const headerKey = (s) => clean(s).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const NUMBER_TEXT_RE = /^-?\d+(?:\.\d+)?$/;
+const columnsByHeader = new Map(MASTER_COLUMNS.map((col) => [headerKey(col.header), col]));
+const identifyingFields = new Set(['name', 'sku', 'refUrl', 'upc', 'publishedAt']);
+
+function existingCell(field, raw) {
+  if (field?.key === 'name') return String(raw ?? '');
+  const text = clean(raw);
+  if (field?.number && NUMBER_TEXT_RE.test(text) && Number.isFinite(Number(text))) return Number(text);
+  return text;
+}
+
+/** 旧总表可能有一个标准表头被商品值覆盖，旧版随后又把缺的列补到了末尾。 */
+function reconcileMasterColumns(rows) {
+  const header = rows[0] ?? [];
+  const fields = header.map((label) => columnsByHeader.get(headerKey(label)));
+  const positions = new Map();
+  fields.forEach((field, i) => {
+    if (!field) return;
+    if (positions.has(field)) {
+      throw new Error(`上架总表「${field.header}」表头重复（${columnName(positions.get(field))}1、${columnName(i)}1），请核对这两列`);
+    }
+    positions.set(field, i);
+  });
+
+  const changes = [];
+  const missing = MASTER_COLUMNS.filter((field) => !positions.has(field));
+  // 若旧版已在末尾补齐字段，只检查模板原有的列。表外的自定义标题由用户保留。
+  const originalHeader = missing.length ? header : header.slice(0, MASTER_COLUMNS.length);
+  const copied = originalHeader.flatMap((label, i) => {
+    const text = clean(label);
+    if (fields[i] || !text) return [];
+    // 品牌和价格很容易与用户自定义的标题重合，只用已标明的商品名称、编码、链接或时间作佐证。
+    const inProduct = rows.some((row, r) => r > 0 && row?.some((value, c) => identifyingFields.has(fields[c]?.key) && clean(value) === text));
+    return inProduct ? [i] : [];
+  });
+  if (!copied.length) return { rows, changes };
+  const candidates = missing.length ? missing : MASTER_COLUMNS.filter((field) => positions.get(field) >= originalHeader.length);
+  if (copied.length !== 1 || candidates.length !== 1) {
+    throw new Error(`上架总表的 ${copied.map((i) => columnName(i) + '1').join('、')} 表头与商品数据相同，请核对这些列的字段名`);
+  }
+
+  const [original] = copied;
+  const [field] = candidates;
+  const extra = positions.get(field);
+  // 字段只在已命名的列有数据时，尊重用户设置的列序。
+  if (extra !== undefined && !rows.some((row, r) => r > 0 && clean(row?.[original]))) return { rows, changes };
+  const corrected = rows.slice();
+  const set = (r, c, value) => {
+    if (corrected[r] === rows[r]) corrected[r] = rows[r].slice();
+    corrected[r][c] = value;
+    changes.push({ row: r + 1, column: c, value });
+  };
+  set(0, original, field.header);
+  if (extra !== undefined) {
+    set(0, extra, '');
+    rows.forEach((row, r) => {
+      if (r === 0 || !clean(row?.[extra])) return;
+      const value = existingCell(field, row[extra]);
+      if (clean(row[original]) && existingCell(field, row[original]) !== value) {
+        throw new Error(`上架总表「${field.header}」在 ${columnName(original)}${r + 1}、${columnName(extra)}${r + 1} 的值冲突，请核对后重试`);
+      }
+      if (!clean(row[original])) set(r, original, value);
+      set(r, extra, '');
+    });
+  }
+  return { rows: corrected, changes };
+}
 
 /** 校对既有记录时必须唯一匹配 SKU 和名称列，位置与原 Excel 行号一致。 */
 export function masterNameCell(rows, sku) {
@@ -117,11 +184,12 @@ const cellOf = (col, record) => (col.key === 'publishedAt' ? formatMasterTime(re
  * 把新记录合并进总表文件原有的行
  * @param {string[][]} existing 文件里原有的行（第一行是表头）；没有文件时为 []
  * @param {MasterRecord[]} records 待写入的记录
- * @returns {{header: string[], body: (string|number)[][], added: string[], duplicate: string[], updated: MasterRecord[]}}
+ * @returns {{header: string[], body: (string|number)[][], added: string[], duplicate: string[], updated: MasterRecord[], changes: {row: number, column: number, value: string|number}[]}}
  *   added：写进去的记录 id；duplicate：文件里已有同一个商品编码sku、没有重复写的记录 id
  */
 export function mergeMasterRows(existing, records) {
-  const trimmed = (existing ?? []).filter((row, i) => i === 0 || (row ?? []).some((c) => clean(c)));
+  const { rows, changes } = reconcileMasterColumns(existing ?? []);
+  const trimmed = rows.filter((row, i) => i === 0 || (row ?? []).some((c) => clean(c)));
   const rowWidth = (row) => {
     let n = (row ?? []).length;
     while (n > 0 && !clean(row[n - 1])) n -= 1;
@@ -130,18 +198,19 @@ export function mergeMasterRows(existing, records) {
   const fileHeader = (trimmed[0] ?? []).slice(0, rowWidth(trimmed[0])).map(clean);
   // 原有数据行可能包含无表头的用户备注列：保留全部列宽，缺失的标准列补在最后避免覆盖或截断
   const baseWidth = Math.max(fileHeader.length, ...trimmed.slice(1).map(rowWidth));
-  const paddedHeader = Array.from({ length: baseWidth }, (_, i) => fileHeader[i] ?? '');
-  const known = new Set(paddedHeader.map(headerKey));
-  const header = [...paddedHeader, ...MASTER_COLUMNS.map((c) => c.header).filter((h) => !known.has(headerKey(h)))];
-  const index = new Map(MASTER_COLUMNS.map((c) => [c.key, header.findIndex((h) => headerKey(h) === headerKey(c.header))]));
-  const numberCols = new Set(MASTER_COLUMNS.filter((c) => c.number).map((c) => index.get(c.key)));
+  const header = Array.from({ length: baseWidth }, (_, i) => fileHeader[i] ?? '');
+  const fields = header.map((label) => columnsByHeader.get(headerKey(label)));
+  const index = new Map();
+  fields.forEach((field, i) => { if (field) index.set(field.key, i); });
+  for (const field of MASTER_COLUMNS) {
+    if (index.has(field.key)) continue;
+    index.set(field.key, header.length);
+    header.push(field.header);
+    fields.push(field);
+  }
   // 原有的行：价格列里的数字文字转回数字（读文件时格子都是文字），其余原样
   const nameCol = index.get('name');
-  const body = trimmed.slice(1).map((row) => header.map((_, i) => {
-    if (i === nameCol) return String(row?.[i] ?? '');
-    const v = clean(row?.[i]);
-    return numberCols.has(i) && NUMBER_TEXT_RE.test(v) ? Number(v) : v;
-  }));
+  const body = trimmed.slice(1).map((row) => fields.map((field, i) => existingCell(field, row?.[i])));
   const skuCol = index.get('sku');
   const rowsBySku = new Map();
   for (const row of body) {
@@ -168,7 +237,13 @@ export function mergeMasterRows(existing, records) {
     if (record.sku) rowsBySku.set(record.sku, row);
     added.push(record.id);
   }
-  return { header, body, added, duplicate, updated };
+  if (!added.length) {
+    for (const record of updated) {
+      const { row, column } = masterNameCell(rows, record.sku);
+      changes.push({ row, column, value: record.name });
+    }
+  }
+  return { header, body, added, duplicate, updated, changes };
 }
 
 /**
@@ -178,7 +253,7 @@ export function mergeMasterRows(existing, records) {
  * @returns {import('./xlsx-write.js').SheetSpec}
  */
 export function masterSheetSpec(header, body) {
-  const colOf = (h) => MASTER_COLUMNS.find((c) => headerKey(c.header) === headerKey(h));
+  const colOf = (h) => columnsByHeader.get(headerKey(h));
   return {
     name: MASTER_SHEET_NAME,
     rows: [header, ...body],

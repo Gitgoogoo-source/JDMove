@@ -8,10 +8,13 @@ const attr = (attrs, name) => attrs.match(new RegExp('(?:^|\\s)' + name + '\\s*=
 
 function replaceCells(inner, prefix, row, changes) {
   const replacements = [...changes].sort((a, b) => a.column - b.column);
-  const cellXml = ({ column, name }, attrs = ' r="' + columnName(column) + row + '"') => {
+  const cellXml = ({ column, value }, attrs = ' r="' + columnName(column) + row + '"') => {
     const tag = prefix + 'c';
-    const text = escapeXml(name.replace(/_x(?=[0-9a-f]{4}_)/gi, '_x005F_x'));
-    return '<' + tag + attrs.replace(/\s+t\s*=\s*"[^"]*"/, '') + ' t="inlineStr"><' + prefix + 'is><' +
+    const start = '<' + tag + attrs.replace(/\s+t\s*=\s*"[^"]*"/, '');
+    if (value === '') return start + '/>';
+    if (typeof value === 'number') return start + '><' + prefix + 'v>' + value + '</' + prefix + 'v></' + tag + '>';
+    const text = escapeXml(value.replace(/_x(?=[0-9a-f]{4}_)/gi, '_x005F_x'));
+    return start + ' t="inlineStr"><' + prefix + 'is><' +
       prefix + 't xml:space="preserve">' + text + '</' + prefix + 't></' + prefix + 'is></' + tag + '>';
   };
   let nextCol = 0;
@@ -22,7 +25,7 @@ function replaceCells(inner, prefix, row, changes) {
     let before = '';
     while (replacements[0]?.column < column) before += cellXml(replacements.shift());
     if (replacements[0]?.column !== column) return before + cell;
-    if (/<(?:[\w-]+:)?f\b/.test(content ?? '')) throw new Error('目标名称单元格含公式，请在 Excel 中校对');
+    if (/<(?:[\w-]+:)?f\b/.test(content ?? '')) throw new Error(`${columnName(column)}${row} 含公式，请在 Excel 中校对`);
     const nextAttrs = ref ? attrs : `${attrs} r="${columnName(column)}${row}"`;
     return before + cellXml(replacements.shift(), nextAttrs);
   });
@@ -32,8 +35,8 @@ function replaceCells(inner, prefix, row, changes) {
   return extensions < 0 ? edit + tail : edit.slice(0, extensions) + tail + edit.slice(extensions);
 }
 
-/** 原位替换指定工作表的文本单元格。其他行、样式和工作簿部件直接保留。 */
-export async function patchXlsxTextCells(bytes, sheetName, changes) {
+/** 原位替换指定单元格。其他行、样式和工作簿部件直接保留。 */
+export async function patchXlsxCells(bytes, sheetName, changes) {
   if (!changes.length) return bytes;
   const { entries, sheets } = await openWorkbook(bytes);
   const sheet = sheets.find((item) => item.name === sheetName);
@@ -41,8 +44,8 @@ export async function patchXlsxTextCells(bytes, sheetName, changes) {
   const xml = new TextDecoder().decode(await unzipEntry(entries.get(sheet.path)));
   const byRow = new Map();
   for (const change of changes) {
-    const row = byRow.get(change.row) ?? [];
-    row.push(change);
+    const row = byRow.get(change.row) ?? new Map();
+    row.set(change.column, change);
     byRow.set(change.row, row);
   }
   let nextRow = 0;
@@ -51,10 +54,14 @@ export async function patchXlsxTextCells(bytes, sheetName, changes) {
     const row = Number.isInteger(parsed) && parsed > 0 ? parsed : nextRow + 1;
     nextRow = row;
     if (!byRow.has(row) || inner == null) return original;
-    const edited = replaceCells(inner, prefix, row, byRow.get(row));
+    const edited = replaceCells(inner, prefix, row, byRow.get(row).values());
     byRow.delete(row);
     return '<' + prefix + 'row' + attrs + '>' + edited + '</' + prefix + 'row>';
   });
   if (byRow.size) throw new Error('找不到要校对的工作表行');
   return replaceZipEntry(entries, sheet.path, new TextEncoder().encode(updated));
+}
+
+export function patchXlsxTextCells(bytes, sheetName, changes) {
+  return patchXlsxCells(bytes, sheetName, changes.map(({ row, column, name }) => ({ row, column, value: name })));
 }

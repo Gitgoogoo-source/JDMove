@@ -301,6 +301,117 @@ test('appendMasterFile：文件读不出来时不覆盖', async () => {
   assert.deepEqual([...dir.read(MASTER_FILE_NAME)], [1, 2, 3]);
 });
 
+test('appendMasterFile：商品值盖住表头、旧版又在末尾补列时，新旧记录都归回原列', async () => {
+  const dir = fakeDir();
+  const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
+  const records = masterRecords({ item: item(), res: { skuIds: ['100448634314'], listing }, now: AT });
+  const data = ['旧品牌', '已上架商品', 41, 32, 23, 14, '100448634310', 'https://item.jd.com/123456.html', '0691234567890', '2026-11-19 16:00'];
+  for (const [column, label] of HEADER.entries()) {
+    const header = [...HEADER, '备注', label];
+    header[column] = data[1];
+    const old = [...data, '人工备注'];
+    const split = [...data, '后续批次', data[column]];
+    split[6] = '100448634311';
+    if (column === 6) split[11] = split[6];
+    split[column] = '';
+    file.data = buildXlsx([{ name: '上架总表', rows: [header, old, split] }]);
+    const result = await appendMasterFile(dir, records);
+    assert.deepEqual(result.added, [records[0].id], label);
+    const [sheet] = await readXlsxSheets(file.data);
+    assert.deepEqual(sheet.rows[0], [...HEADER, '备注'], label);
+    assert.deepEqual(sheet.rows[1], old.map(String), label);
+    assert.deepEqual(sheet.rows[2], [...data.slice(0, 6), '100448634311', ...data.slice(7), '后续批次'].map(String), label);
+    assert.deepEqual(sheet.rows[3], ['维达（Vinda）', '维达棉韧抽纸 3层100抽*36包', '89.9', '69.9', '50', '55.5', '100448634314', item().url, listing.upc, '2026-11-20 14:05'], label);
+    assert.deepEqual((await appendMasterFile(dir, records)).duplicate, [records[0].id], label);
+  }
+});
+
+test('appendMasterFile：列换序、插入备注和空列后按真实表头写齐，缺失值留在各自的列', async () => {
+  const dir = fakeDir();
+  const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
+  const header = ['上架时间', '６９码', '备注', '协议价', '', '采购价', '上架参考链接', '商品编码 ＳＫＵ', '京东价', '市场价', '商品上架名称', '品牌'];
+  file.data = buildXlsx([{ name: '上架总表', rows: [header, ['', '', '保留这条备注', '', '无表头备注']] }]);
+  const records = masterRecords({ item: item(), res: { skuIds: ['100448634314'], listing }, now: AT });
+  const partial = { ...records[0], id: 'partial', sku: '', upc: '', agreementPrice: null };
+  await appendMasterFile(dir, [...records, partial]);
+  const [sheet] = await readXlsxSheets(file.data);
+  const expected = ['2026-11-20 14:05', listing.upc, '', '55.5', '', '50', item().url, records[0].sku, '69.9', '89.9', records[0].name, records[0].brand];
+  assert.deepEqual(sheet.rows, [header, ['', '', '保留这条备注', '', '无表头备注'], expected, expected.map((v, i) => [1, 3, 7].includes(i) ? '' : v)]);
+});
+
+test('mergeMasterRows：重排过的表里恢复被正文覆盖的表头，保留独立的自定义列', () => {
+  const [record] = masterRecords({ item: item(), res: { skuIds: ['100448634314'], listing }, now: AT });
+  const header = ['备注', ...HEADER.toReversed()];
+  const name = header.indexOf('商品上架名称');
+  const code = header.indexOf('69码');
+  header[code] = '先前发布的商品';
+  const row = Array(header.length).fill('');
+  row[0] = '备注';
+  row[name] = header[code];
+  row[code] = '0123456789012';
+  const merged = mergeMasterRows([header, row], [record]);
+  assert.deepEqual(merged.header, ['备注', ...HEADER.toReversed()]);
+  assert.equal(merged.body[0][0], '备注');
+  assert.equal(merged.body[0][code], '0123456789012');
+  assert.equal(merged.body[1][code], listing.upc);
+
+  const moved = ['标记', ...HEADER.slice(1), '品牌'];
+  const manual = ['标记', '手工商品', '', '', '', '', '', '', '', '', '手工品牌'];
+  const result = mergeMasterRows([moved, manual], [record]);
+  assert.deepEqual(result.header, moved);
+  assert.deepEqual(result.body[0], manual);
+  assert.equal(result.body[1].at(-1), record.brand);
+  const customBrand = [['手工品牌', ...moved.slice(1)], manual];
+  assert.deepEqual(mergeMasterRows(customBrand, [record]).header, customBrand[0]);
+});
+
+test('appendMasterFile：仅回填已有 SKU 时原位修复拆列，保留行号、价格类型和其他工作表', async () => {
+  const dir = fakeDir();
+  const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
+  const [record] = masterRecords({ item: item(), res: { skuIds: ['100448634314'], listing }, now: AT });
+  const header = [...HEADER, '采购价'];
+  header[4] = '已核实名称';
+  const first = ['旧品牌', '已核实名称', 20, 18, 12, 14, '100448634310'];
+  const split = ['旧品牌', MASTER_NAME_PENDING, 30, 27, '', 25, record.sku, '', '', '', 19.5];
+  file.data = buildXlsx([{ name: '上架总表', rows: [header, first, [], split] }, { name: '笔记', rows: [['我的备注']] }]);
+  const original = readZipEntries(file.data);
+  const res = await appendMasterFile(dir, [{ ...record, submittedName: record.name }]);
+  assert.deepEqual(res.added, []);
+  assert.deepEqual(res.updated, [record.id]);
+  const [sheet] = await readXlsxSheets(file.data);
+  assert.equal(sheet.rows[0][4], '采购价');
+  assert.equal(sheet.rows[0][10], '');
+  assert.deepEqual(sheet.rows[2], []);
+  assert.equal(sheet.rows[3][1], record.name);
+  assert.equal(sheet.rows[3][4], '19.5');
+  assert.equal(sheet.rows[3][10], '');
+  const after = readZipEntries(file.data);
+  const path = 'xl/worksheets/sheet1.xml';
+  assert.match(new TextDecoder().decode(await unzipEntry(after.get(path))), /<c r="E4"><v>19\.5<\/v><\/c>/);
+  for (const [entry, data] of original) {
+    if (entry !== path) assert.deepEqual(await unzipEntry(after.get(entry)), await unzipEntry(data), entry);
+  }
+  const once = file.data;
+  assert.deepEqual((await appendMasterFile(dir, [record])).duplicate, [record.id]);
+  assert.equal(file.data, once);
+});
+
+test('appendMasterFile：同名标准列或拆开的两列在同一行有冲突时，报出位置并保留原文件', async () => {
+  const dir = fakeDir();
+  const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
+  const records = masterRecords({ item: item(), res: { skuIds: ['100448634314'], listing }, now: AT });
+  for (const [header, row, error] of [
+    [[...HEADER, '商品编码 SKU'], [], /商品编码sku.*G.*K/i],
+    [['已上架商品', ...HEADER.slice(1), '品牌'], ['原品牌', '已上架商品', '', '', '', '', '', '', '', '', '另一个品牌'], /品牌.*A2.*K2/],
+    [['已上架商品', '商品上架名称', '已上架商品', ...HEADER.slice(3)], ['原品牌', '已上架商品', '12'], /A1、C1.*核对/],
+  ]) {
+    const original = buildXlsx([{ name: '上架总表', rows: [header, row] }]);
+    file.data = original;
+    await assert.rejects(appendMasterFile(dir, records), error);
+    assert.deepEqual(file.data, original);
+  }
+});
+
 test('mergeMasterRows：保留超过表头长度的无表头备注列，且缺失的标准列补在所有列之后不覆盖原数据', () => {
   const existing = [
     ['被误改的A1', '商品上架名称', '市场价', '京东价', '采购价', '协议价', '商品编码sku', '上架参考链接', '69码', '上架时间'],

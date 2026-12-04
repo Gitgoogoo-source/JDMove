@@ -1,8 +1,8 @@
 // 把待写入的总表记录追加到 <总表文件夹>/上架总表.xlsx：先读出文件里原有的工作表，原样保留，再在总表后面加新行
 import { readXlsxSheets } from '../shared/xlsx-read.js';
-import { patchXlsxTextCells } from '../shared/xlsx-edit.js';
+import { patchXlsxCells } from '../shared/xlsx-edit.js';
 import { buildXlsx } from '../shared/xlsx-write.js';
-import { MASTER_FILE_NAME, masterNameCell, mergeMasterRows, masterSheetSpec, pickMasterSheet } from '../shared/master-sheet.js';
+import { MASTER_FILE_NAME, mergeMasterRows, masterSheetSpec, pickMasterSheet } from '../shared/master-sheet.js';
 
 const withFileLock = (fn) => globalThis.navigator?.locks ? navigator.locks.request('jdmove-master-workbook', fn) : fn();
 
@@ -58,9 +58,8 @@ export function appendMasterFile(dir, records) {
       const spec = masterSheetSpec(merged.header, merged.body);
       const others = sheets.map((s) => (s === master ? spec : { name: s.name, rows: s.rows, hidden: s.hidden }));
       await writeFile(dir, buildXlsx(master ? others : [spec, ...others]), bytes);
-    } else if (merged.updated.length) {
-      const cells = merged.updated.map((record) => ({ ...masterNameCell(master.rows, record.sku), name: record.name }));
-      await writeFile(dir, await patchXlsxTextCells(bytes, master.name, cells), bytes);
+    } else if (records?.length && merged.changes.length) {
+      await writeFile(dir, await patchXlsxCells(bytes, master.name, merged.changes), bytes);
     }
     return {
       added: merged.added,
