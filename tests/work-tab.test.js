@@ -1,12 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeChrome } from './helpers/fake-chrome.js';
-import { openWorkTab, navigateTab, closeTab, sleep, NAV_BLOCKED_MSG, enableBgCollectHook, disableBgCollectHook, BG_HOOK_ID } from '../src/lib/chrome-env.js';
+import { openWorkTab, navigateTab, closeTab, sleep, waitForTabComplete, NAV_BLOCKED_MSG, enableBgCollectHook, disableBgCollectHook, BG_HOOK_ID } from '../src/lib/chrome-env.js';
 import { CATEGORY_PAGE } from '../src/lib/category-search.js';
 import { closeCollectTab, focusCollectTab } from '../src/lib/collector.js';
 
 const PUBLISH_URL = 'https://wares-jdm.jd.com/vcProductPublish/?bId=17519&categoryId=31403';
 const isDisarm = (c) => c.op === 'inject.func' && c.name === 'disarmBeforeUnloadInPage';
+
+test('发布标签页在等待加载期间被关闭时，立即返回关闭原因', async () => {
+  installFakeChrome({ resolveUrl: () => null });
+  const tab = await chrome.tabs.create({ url: PUBLISH_URL });
+  const ready = waitForTabComplete(tab.id);
+  await chrome.tabs.remove(tab.id);
+  await assert.rejects(ready, /加载完成前已关闭/);
+});
 
 test('openWorkTab: 普通标签页直接开在当前窗口，不新建窗口', async () => {
   const fake = installFakeChrome({ currentWindowId: 42 });

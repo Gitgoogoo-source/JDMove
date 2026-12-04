@@ -34,7 +34,7 @@ import {
 } from '../shared/apply-list.js';
 import { listingBrandTitle, listingName } from '../shared/master-sheet.js';
 import { itemBrand } from '../shared/brand-folders.js';
-import { lookupApplicationSku, lookupCatalogNames } from './vc-catalog-names.js';
+import { lookupApplicationSku } from './vc-application-sku.js';
 
 const LOGIN_MSG = '商家后台需要重新登录';
 const NOT_OPENED_MSG = 'VC 发布页没有打开：品牌可能没有授权，或类目不在账号的产品线里（可在「编辑」中指定类目ID和品牌ID）';
@@ -200,11 +200,14 @@ async function fillSku(tabId, plan, settings, log, timer) {
   if (state?.ok && state.hasStandardLink) {
     const late = await callVcBackend(tabId, 'vcClearSkuStandard', { wait: false });
     if (late?.cleared) log(`已清除延迟关联的标准商品：${late.cleared}`);
-    if (upc || state.skuName !== plan.sku.name) {
-      await callVcBackend(tabId, 'vcSetSkuRow', { name: plan.sku.name, ...(upc && { upc }), ...(shortTitle && { shortTitle }) });
-    }
-  } else if (state?.ok && state.skuName !== plan.sku.name) {
-    await callVcBackend(tabId, 'vcSetSkuRow', { name: plan.sku.name });
+  }
+  if (state?.ok && (state.skuName !== plan.sku.name || (state.hasStandardLink && upc))) {
+    const restored = await callVcBackend(tabId, 'vcSetSkuRow', {
+      name: plan.sku.name,
+      ...(state.hasStandardLink && upc && { upc }),
+      ...(state.hasStandardLink && shortTitle && { shortTitle }),
+    });
+    if (!restored?.ok) return stop('failed', `SKU 表没有写好：${(restored?.errors ?? []).join('；')}`);
   }
   return {};
 }
@@ -248,7 +251,13 @@ async function checkPayload(tabId, plan, log) {
       return stop('need_action', `京麦提交名称与手填名称不一致。预期「${plan.brandTitle}${plan.title}」，实际商品标题「${res.brandTitle || ''}${res.title}」，SKU 商品名称「${res.skuNames.join('、')}」`);
     }
   }
-  return { brandTitle: res?.brandTitle || '' };
+  // 首选 SKU 表第一行的输入框原文。页面重新渲染时从同一行的提交数据或已确认的填写值恢复。
+  let skuName = res?.formSkuName?.trim() ? res.formSkuName : res?.skuNames?.[0];
+  if (typeof skuName !== 'string' || !skuName.trim()) {
+    const row = await callVcBackend(tabId, 'vcSkuRowState');
+    skuName = row?.ok && typeof row.skuName === 'string' && row.skuName.trim() ? row.skuName : plan.sku.name;
+  }
+  return { brandTitle: res?.brandTitle || '', skuName };
 }
 
 /**
@@ -292,7 +301,7 @@ async function skuFromApplyList(tabId, want, log, retryMs = APPLY_LIST_RETRY_MS)
       }
     }
     const why = want.applyId && last.byApplyId ? `申请单 ${want.applyId} 不在列表里` : '按商品名称和提交时间对不准（没有或有多个同名商品）';
-    log(`商品审核列表里没找到这个商品（${why}），商品编码和名称待核对`);
+    log(`商品审核列表里没找到这个商品（${why}），暂未取回京东商品编码`);
     return '';
   } catch (e) {
     log(`到商品审核列表找 SKU 失败：${e.message}`);
@@ -365,27 +374,11 @@ async function submitVc(tabId, landTimeoutMs) {
   return result;
 }
 
-/** 保留提交的标题供查找申请单，另保留用户原文供与后台比对。 */
-const listingOf = (plan, brandTitle) => ({
+/** 商品标题用于匹配申请单，商品上架名称取自提交前的 SKU 表。 */
+const listingOf = (plan, brandTitle, skuName) => ({
   title: plan.title, brandTitle, prices: plan.prices, upc: plan.sku.upc || '',
-  ...(plan.requestedName ? { requestedName: plan.requestedName, expectedName: plan.brandTitle + plan.title } : {}),
+  submittedName: skuName,
 });
-
-async function publishedNames(tabId, outcome, log) {
-  let skuNames = {};
-  try {
-    skuNames = await lookupCatalogNames(outcome.skuIds, { tabId });
-  } catch (error) {
-    log(`查询京麦商品名称失败：${error.message}`);
-  }
-  for (const sku of outcome.skuIds) {
-    if (!skuNames[sku]) log(`SKU ${sku} 名称待核对，京麦同步后补写上架总表`);
-    else if (outcome.listing.expectedName && skuNames[sku] !== outcome.listing.expectedName) {
-      log(`SKU ${sku} 名称有差异，手填「${outcome.listing.requestedName}」，京麦「${skuNames[sku]}」`);
-    }
-  }
-  return { ...outcome, skuNames };
-}
 
 function submitOutcome(result, plan, target, tabId, log) {
   const throttle = !result?.ok && detectSaveThrottle({ responses: result?.saveResponses, messages: result?.messages, confirmText: result?.confirmText });
@@ -429,7 +422,7 @@ function submitOutcome(result, plan, target, tabId, log) {
   };
 }
 
-const FRAME_REMOVED = /Frame with ID 0 was removed/i;
+const WORK_PAGE_GONE = /Frame with ID 0 was removed|No tab with id: \d+|The tab was closed/i;
 
 async function publishOnPage(tab, item, settings, log, target, ctx) {
   let submitting = false;
@@ -492,12 +485,13 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
     submitting = true;
     const result = await submitVc(tab.id, ctx.landTimeoutMs);
     ctx.timer.lap('发布商品');
-    const listing = listingOf(plan, listingBrandTitle(payload.brandTitle, itemBrand(item)));
+    const listing = listingOf(plan, listingBrandTitle(payload.brandTitle, itemBrand(item)), payload.skuName);
     let outcome = { ...submitOutcome(result, plan, target, tab.id, log), listing };
     if (outcome.status !== 'published') return outcome;
     if (!outcome.skuIds.length) {
       const taken = outcome.applyId ? new Set() : await takenSkusFor(ctx.takenSkus);
-      const want = { applyId: outcome.applyId, name: listing.expectedName || listingName(listing.brandTitle, listing.title), since, serverTime: outcome.serverTime, taken };
+      const name = plan.requestedName ? plan.brandTitle + plan.title : listingName(listing.brandTitle, listing.title);
+      const want = { applyId: outcome.applyId, name, since, serverTime: outcome.serverTime, taken };
       let sku = await skuFromApplyList(tab.id, want, log, ctx.applyRetryMs);
       if (!sku && outcome.applyId && target?.categoryId) {
         sku = await lookupApplicationSku({ applyId: outcome.applyId, categoryId: target.categoryId }, { tabId: tab.id }).catch(() => '');
@@ -508,9 +502,9 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
         outcome = { ...outcome, skuIds: [sku], message: `商品已发布（${ids}）` };
       }
     }
-    return await publishedNames(tab.id, outcome, log);
+    return outcome;
   } catch (e) {
-    if (FRAME_REMOVED.test(e.message)) {
+    if (WORK_PAGE_GONE.test(e.message)) {
       if (submitting) return { status: 'need_action', message: '提交时发布页已离开，未确认结果。请先到商品审核列表核对', target, tabId: tab.id };
       return { status: 'failed', frameRemoved: true, message: '提交前发布页已关闭或刷新，填写中断', target, tabId: tab.id };
     }
@@ -535,6 +529,18 @@ async function publishInVcTab(tab, item, settings, log, target, ctx) {
     return result;
   } catch (e) {
     return { status: 'failed', message: `恢复发布页失败：${e.message}`, target, tabId: workTab.id };
+  }
+}
+
+/** 刚创建的标签页可能在加载期间关闭。此时还没填写或提交，可以从新标签页重试一次。 */
+async function openPublishTab(target, log) {
+  const url = buildVcPublishUrl(target);
+  try {
+    return await openWorkTab(url);
+  } catch (error) {
+    log(`打开京麦发布页失败（${error.message}），重新打开一次`);
+    await sleep(500);
+    return openWorkTab(url);
   }
 }
 
@@ -722,44 +728,39 @@ async function publishWithImages(
   }
   let tab;
   try {
-    tab = await openWorkTab(buildVcPublishUrl(target));
+    tab = await openPublishTab(target, log);
   } catch (e) {
     images.cancel();
-    throw e;
+    return { status: 'failed', message: `打开京麦发布页失败（已重试一次）：${e.message}`, target };
   }
   timer.lap('打开页面');
   const ctx = { timer, images, png, localImages, landTimeoutMs, applyRetryMs, template, takenSkus };
-  const first = await publishInVcTab(tab, item, settings, log, target, ctx);
-  // 用记下的子类目打开后仍报不是末级类目：清掉记录，从源类目重新选
-  if (first.notLeaf && known.changed) forgetLeaf(leafCache, target.cateList);
-  if (first.brandMismatch && cachedBrand) forgetBrandCategory(brandCategoryCache, picked.target.brandId, picked.target.categoryId);
-  const retryFrom = known.changed ? baseTarget : target;
-  const autoNote = [cachedBrand?.note, known.note].filter(Boolean).join('；');
   let result;
-  if (first.notLeaf) {
-    result = await retryWithLeaf(tab, item, settings, log, { ...leafArgs, target: retryFrom }, ctx);
-  } else if (first.brandMismatch) {
-    result = await retryWithBrandCategory(
-      tab,
-      item,
-      settings,
-      log,
-      {
+  try {
+    const first = await publishInVcTab(tab, item, settings, log, target, ctx);
+    // 缓存的子类目或品牌授权已经失效时，重新从源类目匹配。
+    if (first.notLeaf && known.changed) forgetLeaf(leafCache, target.cateList);
+    if (first.brandMismatch && cachedBrand) forgetBrandCategory(brandCategoryCache, picked.target.brandId, picked.target.categoryId);
+    if (first.notLeaf) {
+      const retryFrom = known.changed ? baseTarget : target;
+      result = await retryWithLeaf(tab, item, settings, log, { ...leafArgs, target: retryFrom }, ctx);
+    } else if (first.brandMismatch) {
+      result = await retryWithBrandCategory(tab, item, settings, log, {
         sourceTarget: picked.target,
         categoryText: first.categoryText || '',
         authBrands: first.authBrands ?? [],
         cache: brandCategoryCache,
         loadCatalog,
         loadTemplate,
-      },
-      ctx,
-    );
-  } else {
-    result = withLeafNote(cleanResult(first), autoNote);
+      }, ctx);
+    } else {
+      const autoNote = [cachedBrand?.note, known.note].filter(Boolean).join('；');
+      result = withLeafNote(first, autoNote);
+    }
+    return cleanResult(result);
+  } finally {
+    images.cancel();
+    log(`耗时：${timer.summary()}`);
+    if (!result?.tabId) await closeTab(tab.id);
   }
-  result = cleanResult(result);
-  images.cancel();
-  log(`耗时：${timer.summary()}`);
-  if (!result.tabId) await closeTab(tab.id);
-  return result;
 }

@@ -155,19 +155,21 @@
 
   /**
    * @param {{fields?: {field: string, label: string}[], skuUpc?: string, shortTitle?: string}} input 插件写过的字段和当前 SKU 数据
-   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, title?: string, skuNames?: string[], standardMismatch?: boolean, shortTitleMismatch?: boolean, error?: string}>}
+   * @returns {Promise<{ok: boolean, problems: string[], floats: string[], brandTitle?: string, title?: string, formSkuName?: string, skuNames?: string[], standardMismatch?: boolean, shortTitleMismatch?: boolean, error?: string}>}
    *   brandTitle：标题前面的品牌名；problems：插件写过、但提交数据里变成带小数数字的字段；floats：提交数据里所有带小数的数字（只提醒）
    */
   async function vcPayloadCheck({ fields = [], skuUpc = '', shortTitle = '' } = {}) {
     // setValue 之后表单数据要到下一轮才同步进 convertData（实测立刻调用读到的全是 null）
     await sleep(PAYLOAD_SYNC_MS);
+    const tr = vcSkuRows()[0];
+    const formSkuName = tr && cellOf(tr, 'Title', 'textarea')?.value;
     const setup = publishProductSetup();
-    if (!setup || typeof setup.convertData !== 'function') return { ok: true, problems: [], floats: [], error: '页面没有 convertData，跳过检查' };
+    if (!setup || typeof setup.convertData !== 'function') return { ok: true, problems: [], floats: [], formSkuName, error: '页面没有 convertData，跳过检查' };
     let data;
     try {
       data = setup.convertData();
     } catch (e) {
-      return { ok: true, problems: [], floats: [], error: `生成提交数据失败：${String((e && e.message) || e)}` };
+      return { ok: true, problems: [], floats: [], formSkuName, error: `生成提交数据失败：${String((e && e.message) || e)}` };
     }
     // 实测会被拒收的是带小数的数字（毛重 4.33）；整数（下拉的选项值）不算问题
     const problems = fields
@@ -181,6 +183,7 @@
       floats: floatPaths(data),
       brandTitle: data?.productTitle?.titleBrandName ?? titleBrandName(),
       title: data?.productTitle?.title,
+      formSkuName,
       skuNames: rows.map((sku) => sku?.skuName ?? ''),
       standardMismatch: rows.some((sku) => standardProductMismatch(sku, skuUpc)),
       shortTitleMismatch: Boolean(shortTitle && rows.some((sku) => skuShortTitles(sku).some((value) => value !== shortTitle))),
@@ -508,7 +511,7 @@
       commitInput(nameBox, name);
       await sleep(300);
       const data = vcSkuTableData();
-      if (data && data[rowIndex] && data[rowIndex].skuName !== name) errors.push('商品名称没有写进去');
+      if (nameBox.value !== name || (data?.[rowIndex] && data[rowIndex].skuName !== name)) errors.push('商品名称没有写进去');
     } else if (name) errors.push('找不到商品名称输入框');
     const shortBox = shortTitle && cellOf(tr, 'VcShortTitle');
     if (shortBox) {
@@ -541,7 +544,7 @@
     return {
       ok: true,
       rows: vcSkuRows().length,
-      skuName: row ? row.skuName || '' : '',
+      skuName: row?.skuName || cellOf(tr, 'Title', 'textarea')?.value || '',
       spec: spec ? spec.value : '',
       attrs: attrs ? attrs.value : '',
       hasStandardLink: !isSkuStandardRequired(B.getFApi?.()) && hasStandardProductLink(row),

@@ -96,7 +96,6 @@ function renderState() {
   $('#btnStorage').title = storage.title();
   $('#btnMaster').textContent = master.label();
   $('#btnMaster').title = master.title();
-  $('#btnCheckMasterName').disabled = st.running;
   $('#btnStop').disabled = !st.running;
   const banner = $('#pauseBanner');
   const cooling = st.running ? '' : cooldownNotice(throttle, Date.now());
@@ -471,7 +470,6 @@ function bind() {
   });
   $('#filter').addEventListener('change', render);
   $('#btnMaster').addEventListener('click', () => master.click());
-  $('#btnCheckMasterName').addEventListener('click', () => master.checkName());
   $('#btnListingTemplate').addEventListener('click', handleListingTemplate);
   $('#btnCollect').addEventListener('click', async () => {
     const ids = targetIds((i) => ['pending', 'failed'].includes(i.status) || (!i.product && i.status !== 'collecting'));
@@ -507,9 +505,12 @@ function bind() {
 
 /** 面板刚打开时没有任务在执行：整理上次留下的状态 */
 async function tidyOnOpen() {
-  // 上次被打断、停在“采集中”的条目改回来（否则上架表批次一直等它们）
-  const stuck = await itemRepo.recoverInterrupted();
-  if (stuck.length) appendLog(`${stuck.length} 个商品上次采集没有完成（任务面板被关闭或浏览器重启），已改回待采集/已采集`);
+  // 手动复制面板标签页时，另一个面板可能还在操作这些商品。
+  const panels = await chrome.tabs.query({ url: chrome.runtime.getURL('src/dashboard/dashboard.html') + '*' });
+  if (panels.length === 1 && !runner.getState().running) {
+    const stuck = await itemRepo.recoverInterrupted();
+    if (stuck.length) appendLog(`已整理 ${stuck.length} 个上次中断的任务，处理原因已记在对应商品上`);
+  }
   // 旧版本“已发布”页里的商品：现在发布成功的商品写进上架总表，不再留在插件里
   const legacy = await itemRepo.dropLegacyPublished();
   if (legacy.length) appendLog(`已删除旧版本“已发布”页里的 ${legacy.length} 个商品记录（店铺和本地文件夹不受影响）`);
@@ -523,5 +524,5 @@ storage.init();
 master.init().catch((e) => appendLog(`读取上架总表状态失败：${e.message}`));
 setInterval(() => {
   renderState();
-  if (!runner.getState().running) master.retryNames();
+  if (!runner.getState().running) master.retrySkus();
 }, COOLDOWN_REFRESH_MS);

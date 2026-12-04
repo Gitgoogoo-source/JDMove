@@ -5,7 +5,7 @@ import { formatMasterTime } from './master-sheet.js';
 /**
  * 队列里每个商品的发布结果（queue.js 记下、随 onRunEnd 带出）
  * @typedef {{id: string, status: string, message: string, title: string, refUrl: string, skus: string[], name?: string,
- *   nameChecks?: {id: string, sku: string, requested?: string, actual: string, pending: boolean}[]}} PublishResult
+ *   pendingSkuId?: string}} PublishResult
  *   status：发布流程返回的状态（published/filled/need_action/failed/throttle）；skus：京东分配的 SKU；name：上架名称（成功时）
  * @typedef {PublishResult & {statusText: string, reason: string}} ReportEntry
  * @typedef {{total: number, succeeded: ReportEntry[], failed: ReportEntry[]}} PublishReport
@@ -26,8 +26,8 @@ const FAILURE_WIDTHS = [6, 16, 46, 42, 16, 60, 18];
 const FAILURE_TEXT_COLUMNS = [1, 3];
 
 /** 没轮到的商品：为什么没执行 */
-function skipReason({ paused, stopped, aborted, pauseReason }) {
-  if (aborted) return '任务异常中止，没有发布这个商品';
+function skipReason({ paused, stopped, aborted, abortReason, pauseReason }) {
+  if (aborted) return `任务异常中止${abortReason ? `（${abortReason}）` : ''}，没有发布这个商品`;
   if (paused) return `任务暂停（${pauseReason || '需要人工处理'}），没有发布这个商品`;
   if (stopped) return '任务被停止，没有发布这个商品';
   return '没有发布这个商品';
@@ -41,14 +41,14 @@ function skippedEntry(item, why) {
 }
 
 /**
- * @param {{ids: string[], results: PublishResult[], items?: object[], paused?: boolean, stopped?: boolean, aborted?: boolean, pauseReason?: string}} run
+ * @param {{ids: string[], results: PublishResult[], items?: object[], paused?: boolean, stopped?: boolean, aborted?: boolean, abortReason?: string, pauseReason?: string}} run
  *   items：任务结束后的任务列表（没轮到的商品从这里取名称和链接；不在列表里的视为已删掉，不算）
  * @returns {PublishReport}
  */
-export function publishReport({ ids, results, items = [], paused = false, stopped = false, aborted = false, pauseReason = '' }) {
+export function publishReport({ ids, results, items = [], paused = false, stopped = false, aborted = false, abortReason = '', pauseReason = '' }) {
   const byResult = new Map((results ?? []).map((r) => [r.id, r]));
   const byItem = new Map(items.map((i) => [i.id, i]));
-  const why = skipReason({ paused, stopped, aborted, pauseReason });
+  const why = skipReason({ paused, stopped, aborted, abortReason, pauseReason });
   const entries = [...new Set(ids ?? [])]
     .map((id) => (byResult.has(id) ? toEntry(byResult.get(id)) : byItem.has(id) ? skippedEntry(byItem.get(id), why) : null))
     .filter(Boolean);

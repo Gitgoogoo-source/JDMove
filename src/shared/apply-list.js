@@ -5,6 +5,7 @@
 // 拿不到 applyId（或读不到组件数据）时才按商品名称 + 提交时间兜底，对不准就留空，不猜
 
 export const APPLY_LIST_URL = 'https://wares-jdm.jd.com/ware/wareList?businessModel=1&activeTab=ApplyWare';
+export const hasApplicationDetail = ({ applyId, categoryId }) => /^[\w-]{4,64}$/.test(applyId ?? '') && /^\d+$/.test(categoryId ?? '');
 // 只有本机时间时（没有发布接口返回的服务器时间）：提交时间在点“发布商品”前这么久以内的都算（列表时间是服务器时间，只到秒）
 const SUBMIT_SLACK_MS = 120e3;
 // 有服务器时间时（发布接口返回的 version）：提交时间和它相差这么多以内才算

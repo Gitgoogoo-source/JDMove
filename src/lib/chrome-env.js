@@ -60,25 +60,26 @@ export async function getWorkWindow() {
 
 export function waitForTabComplete(tabId, timeoutMs = NAV_LOAD_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const timer = setTimeout(() => finish(new Error('页面加载超时')), timeoutMs);
+    function finish(error, tab) {
+      clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(listener);
-      reject(new Error('页面加载超时'));
-    }, timeoutMs);
+      chrome.tabs.onRemoved.removeListener(removed);
+      if (error) reject(error);
+      else resolve(tab);
+    }
+    function removed(id) {
+      if (id === tabId) finish(new Error('标签页在加载完成前已关闭'));
+    }
+    function check(tab) {
+      if (tab.status === 'complete' && tab.url && tab.url !== 'about:blank' && !tab.pendingUrl) finish(null, tab);
+    }
     function listener(id, info, tab) {
-      if (id === tabId && info.status === 'complete') {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve(tab);
-      }
+      if (id === tabId && info.status === 'complete') check(tab);
     }
     chrome.tabs.onUpdated.addListener(listener);
-    chrome.tabs.get(tabId).then((tab) => {
-      if (tab.status === 'complete' && tab.url && tab.url !== 'about:blank') {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve(tab);
-      }
-    }, reject);
+    chrome.tabs.onRemoved.addListener(removed);
+    chrome.tabs.get(tabId).then(check, (error) => finish(error));
   });
 }
 
@@ -141,11 +142,13 @@ export async function disarmBeforeUnload(tabId) {
 export async function openWorkTab(url, { active = true } = {}) {
   const win = await getWorkWindow();
   const tab = await chrome.tabs.create({ windowId: win.id, url, active });
-  if (!active) {
-    await chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+  try {
+    if (!active) await chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+    return await waitForTabComplete(tab.id);
+  } catch (error) {
+    await closeTab(tab.id);
+    throw error;
   }
-  await sleep(300);
-  return waitForTabComplete(tab.id);
 }
 
 /**

@@ -13,8 +13,8 @@ import {
   pickMasterSheet,
 } from '../src/shared/master-sheet.js';
 import { createMasterRepository, MASTER_KEY } from '../src/shared/master-store.js';
-import { appendMasterFile, readMasterName, updateMasterName } from '../src/lib/master-file.js';
-import { reconcileMasterNames } from '../src/lib/vc-catalog-names.js';
+import { appendMasterFile } from '../src/lib/master-file.js';
+import { reconcileMasterSkus } from '../src/lib/vc-application-sku.js';
 import { itemBrand, UNKNOWN_BRAND } from '../src/shared/brand-folders.js';
 import { buildXlsx } from '../src/shared/xlsx-write.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
@@ -35,56 +35,113 @@ const item = (extra = {}) => ({
 });
 const listing = { title: '棉韧抽纸 3层100抽*36包', brandTitle: '维达', prices: { marketPrice: 89.9, jdPrice: 69.9, costPrice: 50 }, upc: '6901236326411' };
 
-test('延迟核对：按申请单补齐 SKU，按后台名称更新同一行，旧的写入快照不会覆盖新状态', async () => {
-  const local = new Map();
-  const repo = createMasterRepository({ get: async (key) => local.get(key), set: async (key, value) => local.set(key, value) });
+test('延迟分配 SKU：发布成功时保存表单名称，重开面板可按申请单补编号，过期快照和重复回调不会覆盖记录', async () => {
+  const storage = memory();
+  const repo = createMasterRepository(storage);
   const dir = fakeDir();
   const applyId = '91e6f8cb89364c9b9a1b0d1db7baa075';
   const sku = '100461107374';
-  const name = '七度空间萌睡安心裤超薄超长安睡裤夜用裤型 M-L 4条 80-120斤 360°防漏';
-  const [initial] = masterRecords({ item: item(), res: { skuNames: {}, applyId, target: { categoryId: '44177' }, listing }, now: AT });
+  const name = '萌睡安心裤超薄超长  M-L 4条 360°防漏';
+  const [initial] = masterRecords({ item: item(), res: { applyId, target: { categoryId: '44177' }, listing: { ...listing, submittedName: name } }, now: AT });
   await repo.add([initial]);
-  assert.deepEqual(await repo.pending(), [], '未确认 SKU 前保存在插件里');
-  assert.equal((await repo.namesPending()).length, 1);
+  assert.equal((await repo.list())[0].name, name);
+  assert.deepEqual(await repo.pending(), [], '已记下名称，等 SKU 补齐再写一行');
+  const reopened = createMasterRepository(storage);
+  let checks = 0;
   const lookupSku = async (record) => {
     assert.equal(record.applyId, applyId);
     assert.equal(record.categoryId, '44177');
-    return sku;
+    return ++checks === 1 ? '' : sku;
   };
-  await reconcileMasterNames(repo, { lookupSku, lookupNames: async () => ({}) });
-  const placeholder = await repo.pending();
-  await appendMasterFile(dir, placeholder);
-  assert.equal(await readMasterName(dir, sku), MASTER_NAME_PENDING);
-  await repo.markWritten([initial.id], AT, placeholder);
-  await reconcileMasterNames(repo, { lookupNames: async (skus) => {
-    assert.deepEqual(skus, [sku]);
-    return { [sku]: name };
-  } });
-  await repo.markWritten([initial.id], AT, placeholder);
-  const verified = await repo.pending();
-  assert.equal(verified[0].id, initial.id);
-  assert.equal(verified[0].name, name);
-  const written = await appendMasterFile(dir, verified);
-  assert.deepEqual(written.updated, [initial.id]);
-  assert.equal(written.rows, 1);
-  assert.equal(await readMasterName(dir, sku), name);
-  assert.deepEqual(await repo.namesPending(), []);
+  await reconcileMasterSkus(reopened, { lookupSku, now: AT + 1000 });
+  assert.equal(checks, 0);
+  await reconcileMasterSkus(reopened, { lookupSku, now: AT + 60_000 });
+  assert.deepEqual((await reopened.skusPending()).map((r) => r.name), [name]);
+  await reconcileMasterSkus(reopened, { lookupSku, now: AT + 120_000 });
+  await reopened.markWritten([initial.id], AT + 130_000, [initial]);
+  await reopened.resolveSkus([{ id: initial.id, sku: '100461107375', name: '其他商品' }]);
+  const [record] = await reopened.pending();
+  assert.deepEqual([record.id, record.sku, record.name], [initial.id, sku, name]);
+  const result = await appendMasterFile(dir, [record]);
+  assert.deepEqual(result.added, [record.id]);
+  await reopened.markWritten(result.added, AT + 140_000, [record]);
+  await reconcileMasterSkus(reopened, { lookupSku });
+  assert.equal(checks, 2, '拿到 SKU 就结束回填');
+  assert.deepEqual(await reopened.skusPending(), []);
+  assert.deepEqual(await reopened.pending(), []);
+  const [sheet] = await readXlsxSheets(dir.read(MASTER_FILE_NAME));
+  assert.deepEqual([sheet.rows[1][1], sheet.rows[1][6]], [name, sku]);
 });
 
-test('历史名称校对：按 SKU 更新一个单元格，保留其他 Excel 部件和用户编辑', async () => {
+test('已取得 SKU：即使目录名称不同或未同步，也立即把表单原文写进总表，重开面板不会再发起查询', async () => {
+  const storage = memory();
+  const repo = createMasterRepository(storage);
+  const dir = fakeDir();
+  const sku = '100350828087';
+  const name = '手口湿巾  10抽*10包';
+  const records = masterRecords({ item: item(), res: {
+    skuIds: [sku], skuNames: { [sku]: '目录中的旧名称' }, applyId: 'old-apply', target: { categoryId: '22491' },
+    listing: { ...listing, submittedName: name },
+  }, now: AT });
+  await repo.add(records);
+  const pending = await repo.pending();
+  assert.equal(pending[0].name, name);
+  assert.equal(pending[0].nameStatus, undefined);
+  const { added } = await appendMasterFile(dir, pending);
+  await repo.markWritten(added, AT, pending);
+  const reopened = createMasterRepository(storage);
+  let calls = 0;
+  const lookupSku = async () => { calls++; return ''; };
+  await reconcileMasterSkus(reopened, { now: AT + 120_000, lookupSku });
+  assert.equal(calls, 0);
+  assert.deepEqual(await reopened.skusPending(), []);
+  const [sheet] = await readXlsxSheets(dir.read(MASTER_FILE_NAME));
+  assert.deepEqual([sheet.rows[1][1], sheet.rows[1][6]], [name, sku]);
+});
+
+test('单规格表单返回多个编号时，每行保存本次填写的同一个商品名称', () => {
+  const records = masterRecords({
+    item: item(), res: { skuIds: ['100350828087', '100350828241'], listing: { ...listing, submittedName: '湿巾 20抽*4包' } },
+  });
+  assert.deepEqual(records.map((r) => [r.sku, r.name]), [['100350828087', '湿巾 20抽*4包'], ['100350828241', '湿巾 20抽*4包']]);
+});
+
+test('升级时分别处理还没写入的旧记录和已经写入的历史记录', async () => {
+  const storage = memory();
+  const old = {
+    id: 'waiting', sku: '100350828087', brand: '润本（RUNBEN）', name: '目录名称', nameStatus: 'verified',
+    requestedName: '润本手口湿巾  10抽', expectedName: '润本手口湿巾  10抽',
+  };
+  storage.data[MASTER_KEY] = [old, { ...old, id: 'written', sku: '100350828241', writtenAt: AT }];
+  const repo = createMasterRepository(storage);
+  assert.deepEqual((await repo.list()).map((r) => r.name), ['手口湿巾  10抽', '目录名称']);
+  assert.deepEqual((await repo.pending()).map((r) => r.id), ['waiting']);
+  assert.deepEqual(await repo.skusPending(), []);
+});
+
+test('升级后旧占位符可用保存的表单值补齐，保留手工名称和其他工作表，只更新目标单元格', async () => {
+  const storage = memory();
   const sku = '100349530881';
-  const oldName = '七度空间天山绒棉卫生巾极薄纯棉夜用透气姨妈巾290mm15片';
-  const name = '七度空间天山绒棉卫生巾极薄纯棉夜用透气姨妈巾290mm15 敏肌适用 天山棉';
+  const otherSku = '100349530882';
+  const name = '萌睡安心裤  M-L 4条';
+  const old = { id: 'old', sku, brand: '七度空间', name: MASTER_NAME_PENDING, nameStatus: 'pending', requestedName: name, expectedName: '七度空间' + name, writtenAt: AT };
+  storage.data[MASTER_KEY] = [old, { ...old, id: 'other', sku: otherSku, submittedName: name, requestedName: null }];
   const dir = fakeDir();
   const file = await dir.getFileHandle(MASTER_FILE_NAME, { create: true });
   file.data = buildXlsx([
-    { name: '上架总表', rows: [['商品编码sku', '商品上架名称', '备注'], [sku, oldName, '保留笔记']] },
+    { name: '上架总表', rows: [['商品编码sku', '商品上架名称', '备注'], [sku, MASTER_NAME_PENDING, '保留笔记'], [otherSku, '手工名称']] },
     { name: '对照', rows: [['用户的表']], hidden: true },
   ]);
   const before = readZipEntries(file.data);
-  assert.equal(await readMasterName(dir, sku), oldName);
-  await assert.rejects(updateMasterName(dir, { sku, previousName: '过期的值', name }), /名称已变化/);
-  assert.equal(await updateMasterName(dir, { sku, previousName: oldName, name }), true);
+  const repo = createMasterRepository(storage);
+  assert.deepEqual(await repo.skusPending(), []);
+  const pending = await repo.pending();
+  assert.equal(pending.length, 2);
+  const result = await appendMasterFile(dir, pending);
+  assert.deepEqual(result.updated, ['old']);
+  assert.deepEqual(result.duplicate, ['other']);
+  await repo.markWritten([...result.updated, ...result.duplicate], AT + 1, pending);
+  assert.deepEqual(await repo.pending(), []);
   const after = readZipEntries(file.data);
   const changed = [];
   for (const [path, entry] of before) {
@@ -95,8 +152,8 @@ test('历史名称校对：按 SKU 更新一个单元格，保留其他 Excel �
   const first = xml.decode(await unzipEntry(before.get(changed[0])));
   const second = xml.decode(await unzipEntry(after.get(changed[0])));
   assert.equal(second.replace(/<c r="B2"[^>]*>.*?<\/c>/, ''), first.replace(/<c r="B2"[^>]*>.*?<\/c>/, ''));
-  assert.equal(await readMasterName(dir, sku), name);
-  assert.equal(await updateMasterName(dir, { sku, previousName: oldName, name }), false);
+  const [sheet] = await readXlsxSheets(file.data);
+  assert.deepEqual(sheet.rows.slice(1).map((r) => r[1]), [name, '手工名称']);
 });
 
 test('总表的列：品牌、商品上架名称、市场价、京东价、采购价、协议价、商品编码sku、上架参考链接、69码、上架时间', () => {
@@ -104,7 +161,7 @@ test('总表的列：品牌、商品上架名称、市场价、京东价、采�
   assert.equal(MASTER_FILE_NAME, '上架总表.xlsx');
 });
 
-test('masterRecords：每个京东分配的 SKU 一条；名称=页面品牌名+标题；价格按填进页面的；协议价、参考链接、69码带上', () => {
+test('masterRecords：兼容只有品牌和标题的旧发布结果，每个京东分配的 SKU 一条；价格按填进页面的；协议价、参考链接、69码带上', () => {
   const records = masterRecords({ item: item(), res: { skuIds: ['100448634314', '100448634315', '100448634314'], listing }, now: AT });
   assert.deepEqual(records.map((r) => r.sku), ['100448634314', '100448634315']);
   assert.deepEqual(
@@ -272,13 +329,13 @@ test('mergeMasterRows：保留超过表头长度的无表头备注列，且缺�
 test('masterRecords + createMasterRepository：没拿到 SKU 且没有申请单号时，不卡死在待核对，直接写入总表留空 SKU', async () => {
   const storage = memory();
   const repo = createMasterRepository(storage);
-  const [r] = masterRecords({ item: item(), res: { skuIds: [], skuNames: {}, applyId: '', listing }, now: AT });
+  const [r] = masterRecords({ item: item(), res: { skuIds: [], applyId: '', listing: { ...listing, submittedName: '抽纸 36包' } }, now: AT });
   assert.equal(r.sku, '');
-  assert.equal(r.name, '维达棉韧抽纸 3层100抽*36包');
+  assert.equal(r.name, '抽纸 36包');
   assert.equal(r.nameStatus, undefined);
   await repo.add([r]);
   assert.equal((await repo.pending()).length, 1);
-  assert.equal((await repo.namesPending()).length, 0);
+  assert.equal((await repo.skusPending()).length, 0);
 });
 
 test('patchXlsxTextCells：工作表里省略 r 属性的 <row> 和 <c> 也能按顺位精准更新名称', async () => {

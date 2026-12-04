@@ -27,10 +27,9 @@ export const MASTER_COLUMNS = Object.freeze([
 /**
  * @typedef {{id: string, sku: string, brand: string, name: string, marketPrice: number|null, jdPrice: number|null,
  *   costPrice: number|null, agreementPrice: number|null, refUrl: string, upc: string, publishedAt: number,
- *   sourceSku: string, writtenAt?: number, nameStatus?: 'pending'|'verified', requestedName?: string,
- *   expectedName?: string, applyId?: string, categoryId?: string}} MasterRecord
+ *   sourceSku: string, writtenAt?: number, applyId?: string, categoryId?: string, submittedName?: string}} MasterRecord
  *   sku：京东给店铺商品分配的 SKU（发布接口没返回时为空）；sourceSku：参考链接的 SKU；writtenAt：写进总表文件的时间
- * @typedef {{title?: string, brandTitle?: string, requestedName?: string, expectedName?: string,
+ * @typedef {{title?: string, brandTitle?: string, submittedName?: string,
  *   prices?: {marketPrice?: number, jdPrice?: number, costPrice?: number}, upc?: string}} PublishListing
  *   发布时实际填进页面的内容（publisher-vc 的 submitOutcome 带回）：brandTitle 是页面标题前面的品牌名
  */
@@ -43,7 +42,7 @@ const clean = (s) => String(s ?? '').trim();
 // 品牌名去掉括号里的英文名：“维达（Vinda）”在发布页标题前显示为“维达”
 const brandShortName = (name) => clean(name).replace(/[（(][^）)]*[）)]/g, '').trim() || clean(name);
 
-/** 商品上架名称：发布页标题前面带品牌名（商品审核列表里就是这样显示的）；标题本身已经以品牌开头时不重复 */
+/** 商品审核列表的标题带品牌名，标题本身已经以品牌开头时不重复。 */
 export function listingName(brandTitle, title) {
   const brand = clean(brandTitle);
   const text = clean(title);
@@ -55,7 +54,7 @@ export const listingBrandTitle = (brandTitle, brandName) => clean(brandTitle) ||
 
 /**
  * 发布成功的商品 → 总表记录（每个京东分配的 SKU 一条；没拿到 SKU 时记一条，商品编码sku 留空）
- * @param {{item: object, res: {skuIds?: string[], skuNames?: Record<string, string>, applyId?: string,
+ * @param {{item: object, res: {skuIds?: string[], applyId?: string,
  *   target?: {categoryId?: string}, listing?: PublishListing}, now?: number}} input
  * @returns {MasterRecord[]}
  */
@@ -63,11 +62,12 @@ export function masterRecords({ item, res, now = Date.now() }) {
   const listing = res?.listing ?? {};
   const brand = itemBrand(item);
   const title = clean(listing.title || item?.edits?.title || item?.product?.title);
-  const name = listingName(listingBrandTitle(listing.brandTitle, brand), title);
+  const submitted = listing.submittedName;
   const prices = listing.prices ?? item?.edits?.vc ?? {};
   const base = {
     brand,
-    name,
+    // 旧发布结果只有标题。当前发布流程总会传入 SKU 表填写的原文。
+    name: typeof submitted === 'string' && submitted.trim() ? submitted : listingName(listingBrandTitle(listing.brandTitle, brand), title),
     marketPrice: positive(prices.marketPrice),
     jdPrice: positive(prices.jdPrice),
     costPrice: positive(prices.costPrice),
@@ -78,21 +78,10 @@ export function masterRecords({ item, res, now = Date.now() }) {
     sourceSku: clean(item?.skuId ?? item?.id),
   };
   const skus = [...new Set((res?.skuIds ?? []).map(clean).filter(Boolean))];
-  const canLookupSku = Boolean(clean(res?.applyId) && /^\d+$/.test(clean(res?.target?.categoryId)));
-  return (skus.length ? skus : ['']).map((sku) => {
-    const record = { id: `${sku || `nosku-${base.sourceSku}`}-${now}`, sku, ...base };
-    if (!res?.skuNames || (!sku && !canLookupSku)) return record;
-    const actual = sku && res.skuNames[sku];
-    return {
-      ...record,
-      name: clean(actual) ? actual : MASTER_NAME_PENDING,
-      nameStatus: clean(actual) ? 'verified' : 'pending',
-      requestedName: listing.requestedName,
-      expectedName: listing.expectedName,
-      applyId: res.applyId,
-      categoryId: res.target?.categoryId,
-    };
-  });
+  return (skus.length ? skus : ['']).map((sku) => ({
+    ...base, sku, id: `${sku || `nosku-${base.sourceSku}`}-${now}`,
+    ...(!sku && res?.applyId && res.target?.categoryId && { applyId: res.applyId, categoryId: res.target.categoryId }),
+  }));
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -165,7 +154,9 @@ export function mergeMasterRows(existing, records) {
   for (const record of records ?? []) {
     if (record.sku && rowsBySku.has(record.sku)) {
       const row = rowsBySku.get(record.sku);
-      if (row?.[nameCol] === MASTER_NAME_PENDING && record.nameStatus === 'verified') {
+      const previous = row?.[nameCol];
+      // 老版本写过的占位符，只能用本地保存的表单名称补齐。
+      if (row && previous === MASTER_NAME_PENDING && record.submittedName && record.name === record.submittedName && record.name !== previous) {
         row[nameCol] = record.name;
         updated.push(record);
       } else duplicate.push(record.id);

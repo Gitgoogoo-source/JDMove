@@ -432,18 +432,20 @@ test('saveCollected: 万商任务改从京东商品页采集时，任务链接�
   assert.equal(saved.url, 'https://item.jd.com/100289450311.html');
 });
 
-test('recoverInterrupted：停在“采集中”的条目改回已采集/待采集，其他不动', async () => {
+test('recoverInterrupted：恢复中断采集；上次发布中的条目保留并提示核对', async () => {
   const items = [
     { ...newItem('1001', 1), status: 'collecting', product: { title: 'a' } },
     { ...newItem('1002', 1), status: 'collecting' },
-    { ...newItem('1003', 1), status: 'publishing', product: { title: 'c' } },
+    { ...newItem('1003', 1), status: 'publishing', product: { title: 'c' }, log: ['主图来源：5 张'] },
   ];
   const storage = memoryStorage({ items });
   const repo = createItemRepository(storage);
-  assert.deepEqual(await repo.recoverInterrupted(), ['1001', '1002']);
+  assert.deepEqual(await repo.recoverInterrupted(), ['1001', '1002', '1003']);
   const after = storage.dump().items;
-  assert.deepEqual(after.map((i) => i.status), ['collected', 'pending', 'publishing']);
+  assert.deepEqual(after.map((i) => i.status), ['collected', 'pending', 'need_action']);
   assert.equal(after[0].message, INTERRUPTED_NOTE);
+  assert.match(after[2].message, /发布中断.*商品审核/);
+  assert.deepEqual(after[2].log, items[2].log);
   assert.deepEqual(await repo.recoverInterrupted(), []);
 });
 

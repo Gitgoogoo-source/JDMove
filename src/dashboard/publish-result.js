@@ -5,7 +5,6 @@ import { downloadBytes } from './download.js';
 import { failureFileName, failureSheet, publishReport } from '../shared/publish-report.js';
 import { buildXlsx } from '../shared/xlsx-write.js';
 import { itemRepo, masterRepo } from '../lib/chrome-env.js';
-import { MASTER_NAME_PENDING } from '../shared/master-sheet.js';
 import { MASTER_KEY } from '../shared/master-store.js';
 
 const RESULT_DIR = '发布结果';
@@ -16,8 +15,8 @@ const OPEN_SUCCESS_MAX = 10;
 
 const short = (s) => (s.length > TITLE_MAX ? `${s.slice(0, TITLE_MAX)}…` : s);
 
-function runNote({ paused, stopped, aborted, pauseReason }) {
-  if (aborted) return '任务异常中止，后面的商品没有发布。';
+function runNote({ paused, stopped, aborted, abortReason, pauseReason }) {
+  if (aborted) return `任务异常中止${abortReason ? `（${abortReason}）` : ''}，后面的商品没有发布。`;
   if (paused) return `任务已暂停：${pauseReason || '需要人工处理'}，后面的商品没有发布。`;
   if (stopped) return '任务被停止，后面的商品没有发布。';
   return '';
@@ -52,33 +51,27 @@ function failedBox(report, file, actions) {
 
 function succeededBox(report) {
   if (!report.succeeded.length) return null;
-  const line = (e) => h('div', {},
-    `SKU ${e.id} → 京东商品编码 ${e.skus.length ? e.skus.join('、') : '（待核对）'}  ${short(e.name || e.title)}`,
-    ...(e.nameChecks ?? []).map((check) => h('div', { class: 'muted' },
-      [check.sku && `SKU ${check.sku}`, check.requested && `手填名称「${check.requested}」`,
-        check.pending ? '名称待核对' : `京麦名称「${check.actual}」`].filter(Boolean).join(' · '))),
-  );
+  const line = (e) => {
+    const sku = e.skus.join('、') || (e.pendingSkuId ? '（待按申请单回填）' : '（未返回）');
+    return `SKU ${e.id} → 京东商品编码 ${sku}  ${e.name || e.title}`;
+  };
   return h(
     'details',
     { open: report.succeeded.length <= OPEN_SUCCESS_MAX },
-    h('summary', {}, `成功 ${report.succeeded.length} 个（已移出任务列表）`),
-    ...listBlock(report.succeeded, line, ''),
+    h('summary', {}, `成功 ${report.succeeded.length} 个`),
+    ...listBlock(report.succeeded, line, 'published-item'),
   );
 }
 
-function showVerifiedNames(report, records) {
-  const byId = new Map(records.filter((r) => r.nameStatus === 'verified').map((r) => [r.id, r]));
+function showResolvedSkus(report, records) {
+  const byId = new Map(records.filter((r) => r.sku).map((r) => [r.id, r.sku]));
   let changed = false;
   for (const entry of report.succeeded) {
-    entry.nameChecks = (entry.nameChecks ?? []).flatMap((check) => {
-      const verified = check.pending && byId.get(check.id);
-      if (!verified) return [check];
-      changed = true;
-      if (!entry.skus.includes(verified.sku)) entry.skus = [...entry.skus, verified.sku];
-      if (entry.name === MASTER_NAME_PENDING) entry.name = verified.name;
-      return verified.expectedName && verified.expectedName !== verified.name
-        ? [{ ...check, sku: verified.sku, actual: verified.name, pending: false }] : [];
-    });
+    const sku = byId.get(entry.pendingSkuId);
+    if (!sku) continue;
+    entry.skus = [sku];
+    delete entry.pendingSkuId;
+    changed = true;
   }
   return changed;
 }
@@ -111,9 +104,9 @@ function showResultDialog({ report, info, master, file, actions }) {
     ),
   );
   const shown = openDialog(dialog);
-  if (!report.succeeded.some((entry) => entry.nameChecks?.some((check) => check.pending))) return shown;
+  if (!report.succeeded.some((entry) => entry.pendingSkuId)) return shown;
   const refresh = (records) => {
-    if (!dialog.open || !showVerifiedNames(report, records)) return;
+    if (!dialog.open || !showResolvedSkus(report, records)) return;
     const details = succeededBox(report);
     details.open = succeeded.firstElementChild?.open ?? details.open;
     succeeded.replaceChildren(details);

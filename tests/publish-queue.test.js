@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeChrome } from './helpers/fake-chrome.js';
 import { createQueueRunner } from '../src/lib/queue.js';
+import { publishReport } from '../src/shared/publish-report.js';
 
 const THROTTLE_MSG = '京麦提交接口限流：操作过于频繁，请稍后再试（bCode 10003，trace-id 5513108.41661.17926860967607905）';
 
@@ -123,7 +124,7 @@ test('发布队列：onRunEnd 带上每个商品的发布结果（成功的带�
   Object.assign(fake.localStore, { items: [task('1'), task('2')], settings: {} });
   const ends = [];
   const answers = {
-    1: { status: 'published', message: '商品已发布', skuIds: ['100200300401'], listing: { title: '维达抽纸 3层', brandTitle: '维达' } },
+    1: { status: 'published', message: '商品已发布', skuIds: ['100200300401'], listing: { title: '维达抽纸 3层', brandTitle: '维达', submittedName: '棉韧  3层*36包' } },
     2: { status: 'failed', message: '页面校验没通过：缺少型号' },
   };
   const runner = createQueueRunner({ onChange: () => {}, onLog: () => {}, onRunEnd: (info) => ends.push(info) }, { publish: async (item) => answers[item.id] });
@@ -132,7 +133,8 @@ test('发布队列：onRunEnd 带上每个商品的发布结果（成功的带�
   assert.equal(first.id, '1');
   assert.equal(first.status, 'published');
   assert.deepEqual(first.skus, ['100200300401']);
-  assert.equal(first.name, '维达抽纸 3层');
+  assert.equal(first.name, '棉韧  3层*36包');
+  assert.equal(first.name, fake.localStore.masterRecords[0].name);
   assert.equal(first.refUrl, 'https://item.jd.com/1.html');
   assert.equal(second.id, '2');
   assert.equal(second.status, 'failed');
@@ -148,4 +150,45 @@ test('发布队列：没有商品时 results 为空', async () => {
   const runner = createQueueRunner({ onChange: () => {}, onLog: () => {}, onRunEnd: (info) => ends.push(info) }, { publish: async () => ({}) });
   await runner.publish([]);
   assert.deepEqual(ends[0].results, []);
+});
+
+test('单个发布流程抛错：记录原因，下一件照常发布', async () => {
+  const fake = installFakeChrome();
+  const ids = ['100342249135', '2193353'];
+  Object.assign(fake.localStore, { items: ids.map(task), settings: { publish: { delaySec: 0 } } });
+  let end;
+  const runner = createQueueRunner({ onChange() {}, onLog() {}, onRunEnd(info) { end = info; } }, {
+    publish: async (item) => {
+      if (item.id === ids[0]) throw new Error('标签页已关闭');
+      return { status: 'published', skuIds: ['100200300400'] };
+    },
+  });
+  await runner.publish(ids);
+  const report = publishReport({ ...end, items: fake.localStore.items });
+  assert.equal(end.aborted, false);
+  assert.deepEqual(report.succeeded.map((r) => r.id), [ids[1]]);
+  assert.equal(report.failed[0].status, 'need_action');
+  assert.match(report.failed[0].reason, /标签页已关闭/);
+  assert.equal(fake.localStore.items[0].message, report.failed[0].reason);
+  assert.equal(fake.localStore.items[0].status, 'need_action');
+});
+
+test('京麦已确认发布后本地写入失败：保留成功 SKU，只将后续商品标为没有执行', async () => {
+  const fake = installFakeChrome();
+  fake.localStore.items = [task('1'), task('2')];
+  const set = chrome.storage.local.set;
+  chrome.storage.local.set = (values) => {
+    if (values.masterRecords) throw new Error('本地存储不可用');
+    return set(values);
+  };
+  let end;
+  const runner = createQueueRunner({ onChange() {}, onLog() {}, onRunEnd(info) { end = info; } }, {
+    publish: async () => ({ status: 'published', skuIds: ['100200300400'] }),
+  });
+  await runner.publish(['1', '2']);
+  const report = publishReport({ ...end, items: fake.localStore.items });
+  assert.equal(end.aborted, true);
+  assert.deepEqual(report.succeeded[0].skus, ['100200300400']);
+  assert.equal(report.failed[0].status, 'skipped');
+  assert.match(report.failed[0].reason, /SKU 1 已发布.*本地存储不可用/);
 });

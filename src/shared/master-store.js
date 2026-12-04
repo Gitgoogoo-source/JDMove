@@ -1,8 +1,24 @@
 // 上架总表的记录（chrome.storage.local）：发布成功就先记在这里，任务结束后再写进总表文件；
 // 文件写不进去（没设置位置、没授权、文件被占用）时记录不丢，下次再写
+import { listingBrandTitle, MASTER_NAME_PENDING } from './master-sheet.js';
+import { hasApplicationDetail } from './apply-list.js';
+
 export const MASTER_KEY = 'masterRecords';
 // 已写进文件的记录只留最近这么多条（文件才是总表；这里留着方便排查）
 export const MASTER_WRITTEN_KEEP = 2000;
+
+export const needsApplicationSku = (record) => !record.writtenAt && !record.sku && hasApplicationDetail(record);
+
+/** 从旧版的本地快照还原名称。手填名称发布前已校验，expectedName 为页面品牌前缀加 SKU 行原文。 */
+function restoreLegacyName(record) {
+  if (!record.nameStatus || (record.writtenAt && record.name !== MASTER_NAME_PENDING)) return record;
+  const brand = listingBrandTitle('', record.brand);
+  const field = brand && record.expectedName?.startsWith(brand) ? record.expectedName.slice(brand.length) : '';
+  const matchedManualName = field && (field === record.requestedName || record.expectedName === record.requestedName);
+  const name = matchedManualName ? field : record.submittedName;
+  if (!name?.trim() || name === MASTER_NAME_PENDING || name === record.name) return record;
+  return { ...record, name, submittedName: name, writtenAt: record.sku ? undefined : record.writtenAt };
+}
 
 /**
  * @param {{get(key: string): Promise<any>, set(key: string, value: any): Promise<void>}} storage
@@ -16,15 +32,12 @@ export function createMasterRepository(storage) {
     return run;
   };
   /** @returns {Promise<import('./master-sheet.js').MasterRecord[]>} */
-  const load = async () => (await storage.get(MASTER_KEY)) ?? [];
-  const canLookup = (r) => Boolean(r.sku || (r.applyId && /^\d+$/.test(String(r.categoryId ?? ''))));
-  const needsName = (r) => r.nameStatus === 'pending' && canLookup(r);
-  const isPending = (r) => !r.writtenAt && !(needsName(r) && !r.sku);
+  const load = async () => ((await storage.get(MASTER_KEY)) ?? []).map(restoreLegacyName);
 
   return {
     list: () => load(),
-    pending: async () => (await load()).filter(isPending),
-    namesPending: async () => (await load()).filter(needsName),
+    pending: async () => (await load()).filter((r) => !r.writtenAt && !needsApplicationSku(r)),
+    skusPending: async () => (await load()).filter(needsApplicationSku),
 
     /** @param {import('./master-sheet.js').MasterRecord[]} records */
     add: (records) =>
@@ -35,34 +48,32 @@ export function createMasterRepository(storage) {
         await storage.set(MASTER_KEY, [...list, ...records.filter((r) => !ids.has(r.id))]);
       }),
 
-    /** 异步回读只更新同一条记录，待写入的文件快照可能需要重写。 */
-    resolveNames: (updates) =>
+    /** 申请单只用来补齐缺少的京东 SKU。 */
+    resolveSkus: (updates) =>
       serial(async () => {
         if (!updates.length) return;
-        const byId = new Map(updates.map((update) => [update.id, update]));
+        const byId = new Map(updates.map(({ id, sku }) => [id, sku]));
         const list = await load();
         const next = list.map((record) => {
-          const update = byId.get(record.id);
-          if (!needsName(record) || !update?.sku || (record.sku && record.sku !== update.sku)) return record;
-          if (update.name) return { ...record, sku: update.sku, name: update.name, nameStatus: 'verified', writtenAt: undefined };
-          return record.sku ? record : { ...record, sku: update.sku };
+          const sku = byId.get(record.id);
+          return needsApplicationSku(record) && /^\d{6,20}$/.test(sku ?? '') ? { ...record, sku } : record;
         });
         if (next.some((record, index) => record !== list[index])) await storage.set(MASTER_KEY, next);
       }),
 
-    /** 标记对应快照已写入；仍待回读的记录不会被清理。 */
+    /** 只标记已写入的那份快照，未写入的记录继续保留。 */
     markWritten: (ids, now = Date.now(), snapshot = []) =>
       serial(async () => {
         const done = new Set(ids);
         const seen = new Map(snapshot.map((r) => [r.id, r]));
         const marked = (await load()).map((r) => {
           const old = seen.get(r.id);
-          return done.has(r.id) && (!old || (r.sku === old.sku && r.name === old.name && r.nameStatus === old.nameStatus))
+          return done.has(r.id) && !needsApplicationSku(r) && (!old || (r.sku === old.sku && r.name === old.name))
             ? { ...r, writtenAt: now } : r;
         });
-        const written = marked.filter((r) => r.writtenAt && !needsName(r));
+        const written = marked.filter((r) => r.writtenAt);
         const keep = new Set(written.slice(-MASTER_WRITTEN_KEEP).map((r) => r.id));
-        await storage.set(MASTER_KEY, marked.filter((r) => !r.writtenAt || needsName(r) || keep.has(r.id)));
+        await storage.set(MASTER_KEY, marked.filter((r) => !r.writtenAt || keep.has(r.id)));
       }),
   };
 }

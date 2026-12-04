@@ -91,13 +91,12 @@ function vcPage(overrides = {}) {
  * 商品审核列表 / 落地页的假页面：按注入的函数分别返回。
  * records：组件数据（null = 读不到组件，退回读文字）；texts：每行文字；mark：sessionStorage 里发布页存下的结果
  */
-function listPage({ records = null, texts = [], mark = null, catalog = {}, detailSku = '' } = {}) {
+function listPage({ records = null, texts = [], mark = null, detailSku = '' } = {}) {
   const at = (v) => (typeof v === 'function' ? v() : v);
   return ({ func, args }) => {
     if (func.name === 'readApplyRecordsInPage') return at(records);
     if (func.name === 'readApplyRowsInPage') return at(texts);
     if (func.name === 'readPublishMarkInPage') return mark && mark.nonce === undefined ? { ...mark, nonce: args[0] } : mark;
-    if (func.name === 'readCatalogNamesInPage') return typeof catalog === 'function' ? catalog(args[0]) : catalog;
     if (func.name === 'readSkuInApplyDetailsPage') return at(detailSku);
     return undefined;
   };
@@ -318,7 +317,7 @@ test('publishVcItem: 旧设置里的“提交并上架”也点“发布商品�
   assert.equal(res.status, 'published', res.message);
   assert.deepEqual(res.listing, {
     title: '棉韧抽纸 3层100抽*36包', brandTitle: '维达', prices: PRICES, upc: '6901236326411',
-    requestedName: '棉韧抽纸 3层100抽*36包', expectedName: '维达棉韧抽纸 3层100抽*36包',
+    submittedName: '棉韧抽纸 3层100抽*36包',
   });
   const [action, opts] = page.calls.find((c) => c.method === 'runAction').args;
   assert.equal(action, 'vc_publish');
@@ -359,20 +358,60 @@ test('publishVcItem: 发布接口返回 [456] 时标为失败并带出页面原�
   assert.match(res.message, /\[456\]/);
 });
 
-test('publishVcItem: 发布成功时带回京东分配的 SKU 并写进日志', async () => {
-  const page = vcPage({ runAction: { ok: true, messages: ['商品已发布（SKU 100200300401）'], errors: [], skuIds: ['100200300401'], productId: '10023456789', applyId: '5566778' } });
-  installFakeChrome({ backend: page.backend, page: listPage({ catalog: (skus) => {
-    assert.deepEqual(skus, ['100200300401']);
-    return { '100200300401': '维达京麦实际名称 36包', '100200300402': '同名商品' };
-  } }) });
+test('publishVcItem: 发布成功时带回京东 SKU 和提交的 SKU 行名称，发布页不查询目录', async () => {
+  const page = vcPage({
+    vcPayloadCheck: { skuNames: ['抽纸  36包 便携装'] },
+    runAction: { ok: true, messages: ['商品已发布（SKU 100200300401）'], errors: [], skuIds: ['100200300401'], productId: '10023456789', applyId: '5566778' },
+  });
+  const fake = installFakeChrome({ backend: page.backend });
   const lines = [];
   const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), (l) => lines.push(l), { imageMakers: makers });
   assert.equal(res.status, 'published');
   assert.deepEqual(res.skuIds, ['100200300401']);
   assert.equal(res.productId, '10023456789');
   assert.equal(res.applyId, '5566778');
-  assert.deepEqual(res.skuNames, { '100200300401': '维达京麦实际名称 36包' });
+  assert.equal(res.listing.submittedName, '抽纸  36包 便携装');
+  assert.ok(!fake.calls.some((c) => c.url?.includes('/ware/wareList') || c.name === 'readCatalogNamesInPage'));
   assert.ok(lines.some((l) => /京东分配的 SKU：100200300401/.test(l)));
+});
+
+test('publishVcItem: 提交数据缺少名称时，从发布页 SKU 行读取，保留品牌、空格和规格原文', async () => {
+  const name = '维达  棉韧 3层 × 36包';
+  const page = vcPage({
+    vcPayloadCheck: { skuNames: [], error: '页面没有 convertData' },
+    vcSkuRowState: { ok: true, skuName: name },
+    runAction: { ok: true, skuIds: ['100200300401'] },
+  });
+  const fake = installFakeChrome({ backend: page.backend });
+  const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'published');
+  assert.equal(res.listing.submittedName, name);
+  assert.equal(fake.calls.filter((call) => call.op === 'tabs.create').length, 1);
+});
+
+test('publishVcItem: 京麦转换提交数据时改写名称，记录仍取输入框原文', async () => {
+  const formSkuName = '湿巾  10抽*10包';
+  const page = vcPage({
+    vcPayloadCheck: { formSkuName, skuNames: ['维达湿巾 10抽×10包'] },
+    runAction: { ok: true, skuIds: ['100200300401'] },
+  });
+  installFakeChrome({ backend: page.backend });
+  const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(res.status, 'published');
+  assert.equal(res.listing.submittedName, formSkuName);
+});
+
+test('publishVcItem: 页面无法再次回读时，记录刚刚写入并核实的 SKU 商品名称', async () => {
+  const page = vcPage({
+    vcPayloadCheck: { skuNames: [] }, vcSkuRowState: { ok: false },
+    runAction: { ok: true, skuIds: ['100200300401'] },
+  });
+  installFakeChrome({ backend: page.backend });
+  const res = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  const field = page.calls.find((c) => c.method === 'vcSetSkuRow').args[0].name;
+  assert.ok(field);
+  assert.equal(res.status, 'published');
+  assert.equal(res.listing.submittedName, field);
 });
 
 test('publishVcItem: 手填名称保留空格和后缀，提交数据被重写时在发布前拦下', async () => {
@@ -753,13 +792,13 @@ test('publishVcItem: 审核列表里没找到申请单时，按申请单号到�
   const page = namedPage(APPLY_OK);
   installFakeChrome({
     backend: page.backend,
-    page: listPage({ records: [applyRecord('old-apply', 100448634314)], detailSku: '100448634888', catalog: { '100448634888': SAME_NAME } }),
+    page: listPage({ records: [applyRecord('old-apply', 100448634314)], detailSku: '100448634888' }),
   });
   const lines = [];
   const res = await publishVcItem(namedItem(), settings({ action: 'publish' }), (l) => lines.push(l), { imageMakers: makers, applyRetryMs: 1 });
   assert.equal(res.status, 'published');
   assert.deepEqual(res.skuIds, ['100448634888']);
-  assert.deepEqual(res.skuNames, { '100448634888': SAME_NAME });
+  assert.equal(res.listing.submittedName, namedItem().edits.title);
   assert.ok(lines.some((l) => /在申请详情页里找到了 SKU 100448634888（按申请单 new-apply）/.test(l)), lines.join('\n'));
 });
 
@@ -825,6 +864,35 @@ test('方图上传期间主页面丢失：恢复表单并只提交一次', async
   assert.equal(page.methods().filter((m) => m === 'runAction').length, 1);
 });
 
+test('发布页在初次加载时消失：重新打开后只提交一次', async () => {
+  const page = vcPage({ runAction: { ok: true, skuIds: ['100200300400'] } });
+  const fake = installFakeChrome({ backend: page.backend });
+  const create = chrome.tabs.create;
+  let opens = 0;
+  chrome.tabs.create = async (options) => {
+    const tab = await create(options);
+    if (++opens === 1) await chrome.tabs.remove(tab.id);
+    return tab;
+  };
+  const result = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(result.status, 'published', result.message);
+  assert.equal(opens, 2);
+  assert.equal(page.methods().filter((m) => m === 'runAction').length, 1);
+  assert.equal(fake.tabs.size, 0);
+});
+
+test('连续两次打不开发布页：返回该商品的具体原因', async () => {
+  const page = vcPage();
+  installFakeChrome({ backend: page.backend });
+  let opens = 0;
+  chrome.tabs.create = async () => { opens += 1; throw new Error('目标窗口已关闭'); };
+  const result = await publishVcItem(vcItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers });
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /打开京麦发布页失败.*目标窗口已关闭/);
+  assert.equal(opens, 2);
+  assert.ok(!page.methods().includes('runAction'));
+});
+
 test('上传时标签页消失：新开一页，第二次再中断时停止', async () => {
   const page = vcPage({
     vcPutImages: () => {
@@ -841,11 +909,13 @@ test('上传时标签页消失：新开一页，第二次再中断时停止', as
 });
 
 test('已点发布后丢失主页面且没有成功凭据：保留待核对状态且不重发', async () => {
-  const page = vcPage({ runAction: () => { throw new Error('Frame with ID 0 was removed.'); } });
-  installFakeChrome({ backend: page.backend });
-  const result = await publishVcItem(vcItem(), settings({ action: 'submit_on' }), () => {}, { imageMakers: makers, landTimeoutMs: 0 });
-  assert.equal(result.status, 'need_action');
-  assert.equal(page.methods().filter((m) => m === 'runAction').length, 1);
+  for (const error of ['Frame with ID 0 was removed.', 'No tab with id: 100.']) {
+    const page = vcPage({ runAction: () => { throw new Error(error); } });
+    installFakeChrome({ backend: page.backend });
+    const result = await publishVcItem(vcItem(), settings({ action: 'submit_on' }), () => {}, { imageMakers: makers, landTimeoutMs: 0 });
+    assert.equal(result.status, 'need_action', error);
+    assert.equal(page.methods().filter((m) => m === 'runAction').length, 1);
+  }
 });
 
 test('业务繁忙失败表保留业务码和跟踪号', async () => {

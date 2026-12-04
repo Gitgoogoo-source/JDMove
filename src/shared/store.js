@@ -299,17 +299,20 @@ export function createItemRepository(storage) {
       }),
 
     /**
-     * 任务在任务面板里执行：面板被关掉、浏览器重启时正在采集的条目会一直停在“采集中”（之后的采集、上架表批次都会跳过/等着它）。
-     * 打开面板时（这时没有任务在执行）改回：有数据的回到“已采集”，没有的回到“待采集”
+     * 没有活动任务时整理遗留状态。发布可能已提交，保留资料和日志，交由用户核对。
      * @returns {Promise<string[]>} 改回的条目
      */
     recoverInterrupted: () =>
       serial(async () => {
         const items = await load();
-        const stuck = items.filter((i) => i.status === 'collecting').map((i) => i.id);
-        if (stuck.length) {
-          await persist(items.map((i) => (i.status === 'collecting' ? { ...i, status: i.product ? 'collected' : 'pending', message: INTERRUPTED_NOTE } : i)));
-        }
+        const stuck = [];
+        const next = items.map((item) => {
+          if (item.status !== 'collecting' && item.status !== 'publishing') return item;
+          stuck.push(item.id);
+          if (item.status === 'publishing') return { ...item, status: 'need_action', message: '上次发布中断，结果待核对。请先到京麦「商品审核」查看该次申请' };
+          return { ...item, status: item.product ? 'collected' : 'pending', message: INTERRUPTED_NOTE };
+        });
+        if (stuck.length) await persist(next);
         return stuck;
       }),
 

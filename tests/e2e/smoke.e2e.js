@@ -78,6 +78,25 @@ test('任务面板正常渲染', async () => {
   assert.equal(await page.getByRole('button', { name: '表格导入价格/ERP', exact: true, includeHidden: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '导出采集数据', exact: true }).count(), 0);
   assert.equal(await page.locator('#btnExportXlsx').isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: '校对总表名称', includeHidden: true }).count(), 0);
+  assert.deepEqual(problems, []);
+});
+
+test('发布结果展示完整的表单名称，商品编码延迟返回时也能看到名称', async () => {
+  const { page, problems } = await openWatched(extUrl('src/dashboard/dashboard.html'));
+  const name = '婴儿手口湿巾宝宝儿童湿纸巾  小包便携家庭囤货桃子精华湿巾 10抽*10包【便携装】';
+  const dialog = page.locator('dialog[open]');
+  await page.evaluate(async (name) => {
+    const { createPublishResult } = await import('/src/dashboard/publish-result.js');
+    const result = createPublishResult({ onLog() {} });
+    void result.onRunEnd({
+      mode: 'publish', ids: ['100342249135'],
+      results: [{ id: '100342249135', title: '采集标题', status: 'published', skus: [], name, pendingSkuId: 'smoke-pending-sku' }],
+    }, null);
+  }, name);
+  const line = dialog.locator('li.published-item');
+  assert.equal(await line.innerText(), `SKU 100342249135 → 京东商品编码 （待按申请单回填）  ${name}`);
+  await dialog.getByRole('button', { name: '知道了' }).click();
   assert.deepEqual(problems, []);
 });
 

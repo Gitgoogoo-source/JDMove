@@ -42,31 +42,6 @@ async function writeFile(dir, data, original) {
   }
 }
 
-function existingName(book, sku) {
-  const master = pickMasterSheet(book.sheets);
-  if (!master) throw new Error('找不到上架总表工作表');
-  if (master.error) throw new Error(master.error);
-  return { master, cell: masterNameCell(master.rows, sku) };
-}
-
-export async function readMasterName(dir, sku) {
-  return existingName(await readExisting(dir), sku).cell.name;
-}
-
-/** 用户确认后按 SKU 更新名称。写入前核对预览值，避免覆盖另一处刚做的名称编辑。 */
-export function updateMasterName(dir, { sku, previousName, name }) {
-  return withFileLock(async () => {
-    if (!name?.trim()) throw new Error('京麦商品名称为空');
-    const book = await readExisting(dir);
-    const { master, cell } = existingName(book, sku);
-    if (cell.name === name) return false;
-    if (cell.name !== previousName) throw new Error('总表里的名称已变化，请重新核对');
-    const updated = await patchXlsxTextCells(book.bytes, master.name, [{ ...cell, name }]);
-    await writeFile(dir, updated, book.bytes);
-    return true;
-  });
-}
-
 /**
  * @param {FileSystemDirectoryHandle} dir 总表所在的文件夹
  * @param {import('../shared/master-sheet.js').MasterRecord[]} records 待写入的记录

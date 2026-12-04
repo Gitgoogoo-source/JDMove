@@ -3,6 +3,7 @@ import { validateSettings } from '../shared/settings.js';
 import { collectFailurePatch, itemTitle, publishResultPatch } from '../shared/store.js';
 import { throttleRecord } from '../shared/publish-throttle.js';
 import { masterRecords } from '../shared/master-sheet.js';
+import { needsApplicationSku } from '../shared/master-store.js';
 import { itemRepo, settingsRepo, throttleRepo, masterRepo, sleep, randomBetween, enableBgCollectHook, disableBgCollectHook } from './chrome-env.js';
 import { collectUrl, closeCollectTab } from './collector.js';
 import { publishVcItem } from './publisher-vc.js';
@@ -15,7 +16,7 @@ const COLLECT_TAB_MODES = new Set(['collect']);
 
 /**
  * @typedef {{mode: string, ids: string[], tally: Record<string, number>, paused: boolean, stopped: boolean, aborted: boolean,
- *   pauseReason: string, results: import('../shared/publish-report.js').PublishResult[]}} RunEndInfo
+ *   pauseReason: string, abortReason?: string, results: import('../shared/publish-report.js').PublishResult[]}} RunEndInfo
  *   results：发布任务里每个处理过的商品的结果（其他任务为空）
  */
 
@@ -92,9 +93,8 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
   // 这一轮发布里每个商品的结果（随 onRunEnd 带出，任务面板据此弹出发布结果、生成失败表格）
   let publishResults = [];
 
-  /** 发布成功：记进上架总表（任务结束后写进文件），移出任务列表；返回上架总表记录 */
-  async function finishPublished(item, res, log) {
-    const records = masterRecords({ item, res });
+  /** 发布成功：记进上架总表（任务结束后写进文件），移出任务列表。 */
+  async function finishPublished(item, res, records, log) {
     const known = new Map((await masterRepo.list()).filter((r) => r.sku).map((r) => [r.sku, r]));
     for (const r of records.filter((x) => known.has(x.sku))) {
       const prev = known.get(r.sku);
@@ -103,10 +103,9 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     }
     await masterRepo.add(records);
     const skus = records.map((r) => r.sku).filter(Boolean);
-    const skuText = skus.length ? skus.join('、') : res.skuNames ? '待核对' : '没拿到，留空';
-    log(`结果：${res.message}；已记入上架总表（商品编码sku ${skuText}），已移出任务列表`);
+    const skuText = skus.length ? skus.join('、') : records.some(needsApplicationSku) ? '待按申请单回填' : '没拿到，留空';
     await itemRepo.finishPublished(item.id);
-    return records;
+    log(`结果：${res.message}；已记入上架总表（商品编码sku ${skuText}），已移出任务列表`);
   }
 
   /** @returns {import('../shared/publish-report.js').PublishResult} */
@@ -118,20 +117,29 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     refUrl: item.url ?? '',
     skus: records.map((r) => r.sku).filter(Boolean),
     name: records[0]?.name ?? '',
-    nameChecks: records.filter((r) => r.nameStatus === 'pending' || (r.expectedName && r.name !== r.expectedName))
-      .map((r) => ({ id: r.id, sku: r.sku, requested: r.requestedName, actual: r.name, pending: r.nameStatus === 'pending' })),
+    pendingSkuId: records.find(needsApplicationSku)?.id,
   });
 
   async function publishOne(item, settings) {
     await itemRepo.update(item.id, { status: 'publishing', message: '' });
     const { log } = itemLogger(item.id);
-    const res = await publish(item, settings, log, { readLocalImages });
+    let res;
+    try {
+      res = await publish(item, settings, log, { readLocalImages });
+    } catch (error) {
+      res = { status: 'need_action', message: `发布流程中断：${error?.message || String(error)}。请先核对京麦商品审核记录` };
+    }
     if (res.status === 'published') {
-      const records = await finishPublished(item, res, log);
+      const records = masterRecords({ item, res });
       publishResults = [...publishResults, publishResult(item, res, records)];
+      try {
+        await finishPublished(item, res, records, log);
+      } catch (error) {
+        throw new Error(`SKU ${item.id} 已发布，本地记录处理失败：${error.message}`);
+      }
     } else {
-      await itemRepo.update(item.id, publishResultPatch(item, res));
       publishResults = [...publishResults, publishResult(item, res)];
+      await itemRepo.update(item.id, publishResultPatch(item, res));
       log(`结果：${res.message}`);
     }
     // 限流时店铺暂时不能保存任何新商品：整批暂停，记下建议的冷却时间
@@ -163,6 +171,7 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
     publishResults = [];
     let paused = false;
     let aborted = false;
+    let abortReason = '';
     let tally = {};
     const useBgHook = mode === 'collect' && settings.collect.backgroundMode;
     try {
@@ -184,14 +193,15 @@ export function createQueueRunner({ onChange, onLog, saveLocal = async () => nul
       }
     } catch (e) {
       aborted = true;
-      onLog(`任务异常中止：${e.message}`);
+      abortReason = e?.message || String(e);
+      onLog(`任务异常中止：${abortReason}`);
     } finally {
       if (useBgHook) await disableBgCollectHook();
       // 暂停时保留采集页：频控/验证需要用户在该页面手动处理
       if (COLLECT_TAB_MODES.has(mode) && !paused) await closeCollectTab().catch((e) => onLog(`关闭采集标签页失败：${e.message}`));
       const stopped = state.stopRequested;
       setState({ running: false, currentId: null, mode: null });
-      notifyEnd({ mode, ids, tally, paused, stopped, aborted, pauseReason: paused ? state.pauseReason : '', results: publishResults });
+      notifyEnd({ mode, ids, tally, paused, stopped, aborted, abortReason, pauseReason: paused ? state.pauseReason : '', results: publishResults });
     }
   }
 

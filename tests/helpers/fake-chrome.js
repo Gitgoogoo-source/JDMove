@@ -11,6 +11,7 @@ const tick = () => new Promise((r) => setTimeout(r, 1));
  */
 export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undefined, currentWindowId = 7, page = () => undefined } = {}) {
   const listeners = new Set();
+  const removeListeners = new Set();
   const tabs = new Map();
   const calls = [];
   const sessionStore = {};
@@ -29,9 +30,11 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
     const landed = resolveUrl(url);
     if (landed == null) return;
     setTimeout(async () => {
+      if (!tabs.has(id)) return;
       tabs.set(id, { ...tabs.get(id), url: landed, status: 'loading' });
       emit(id, { status: 'loading' });
       await tick();
+      if (!tabs.has(id)) return;
       tabs.set(id, { ...tabs.get(id), status: 'complete' });
       emit(id, { status: 'complete' });
     }, 1);
@@ -73,6 +76,7 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
     },
     tabs: {
       onUpdated: { addListener: (l) => listeners.add(l), removeListener: (l) => listeners.delete(l) },
+      onRemoved: { addListener: (l) => removeListeners.add(l), removeListener: (l) => removeListeners.delete(l) },
       create: async ({ windowId, url, active }) => {
         const id = nextTabId++;
         calls.push({ op: 'tabs.create', windowId, url, active });
@@ -97,7 +101,7 @@ export function installFakeChrome({ resolveUrl = (u) => u, backend = () => undef
       },
       remove: async (id) => {
         calls.push({ op: 'tabs.remove', tabId: id });
-        tabs.delete(id);
+        if (tabs.delete(id)) for (const listener of [...removeListeners]) listener(id);
       },
     },
     scripting: {
