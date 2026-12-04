@@ -14,13 +14,17 @@ function replaceCells(inner, prefix, row, changes) {
     return '<' + tag + attrs.replace(/\s+t\s*=\s*"[^"]*"/, '') + ' t="inlineStr"><' + prefix + 'is><' +
       prefix + 't xml:space="preserve">' + text + '</' + prefix + 't></' + prefix + 'is></' + tag + '>';
   };
+  let nextCol = 0;
   const edit = inner.replace(CELL, (cell, attrs, content) => {
-    const column = columnIndex(attr(attrs, 'r'));
+    const ref = attr(attrs, 'r');
+    const column = ref ? columnIndex(ref) : nextCol;
+    nextCol = column + 1;
     let before = '';
     while (replacements[0]?.column < column) before += cellXml(replacements.shift());
     if (replacements[0]?.column !== column) return before + cell;
     if (/<(?:[\w-]+:)?f\b/.test(content ?? '')) throw new Error('目标名称单元格含公式，请在 Excel 中校对');
-    return before + cellXml(replacements.shift(), attrs);
+    const nextAttrs = ref ? attrs : `${attrs} r="${columnName(column)}${row}"`;
+    return before + cellXml(replacements.shift(), nextAttrs);
   });
   if (!replacements.length) return edit;
   const tail = replacements.map((change) => cellXml(change)).join('');
@@ -41,8 +45,11 @@ export async function patchXlsxTextCells(bytes, sheetName, changes) {
     row.push(change);
     byRow.set(change.row, row);
   }
+  let nextRow = 0;
   const updated = xml.replace(ROW, (original, prefix, attrs, inner) => {
-    const row = Number(attr(attrs, 'r'));
+    const parsed = Number(attr(attrs, 'r'));
+    const row = Number.isInteger(parsed) && parsed > 0 ? parsed : nextRow + 1;
+    nextRow = row;
     if (!byRow.has(row) || inner == null) return original;
     const edited = replaceCells(inner, prefix, row, byRow.get(row));
     byRow.delete(row);

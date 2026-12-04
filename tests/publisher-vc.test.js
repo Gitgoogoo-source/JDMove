@@ -91,13 +91,14 @@ function vcPage(overrides = {}) {
  * 商品审核列表 / 落地页的假页面：按注入的函数分别返回。
  * records：组件数据（null = 读不到组件，退回读文字）；texts：每行文字；mark：sessionStorage 里发布页存下的结果
  */
-function listPage({ records = null, texts = [], mark = null, catalog = {} } = {}) {
+function listPage({ records = null, texts = [], mark = null, catalog = {}, detailSku = '' } = {}) {
   const at = (v) => (typeof v === 'function' ? v() : v);
   return ({ func, args }) => {
     if (func.name === 'readApplyRecordsInPage') return at(records);
     if (func.name === 'readApplyRowsInPage') return at(texts);
     if (func.name === 'readPublishMarkInPage') return mark && mark.nonce === undefined ? { ...mark, nonce: args[0] } : mark;
     if (func.name === 'readCatalogNamesInPage') return typeof catalog === 'function' ? catalog(args[0]) : catalog;
+    if (func.name === 'readSkuInApplyDetailsPage') return at(detailSku);
     return undefined;
   };
 }
@@ -746,6 +747,30 @@ test('publishVcItem: 有申请单号但列表里一直没有它时留空，不�
   assert.equal(res.status, 'published');
   assert.deepEqual(res.skuIds, []);
   assert.ok(lines.some((l) => /申请单 new-apply 不在列表里/.test(l)), lines.join('\n'));
+});
+
+test('publishVcItem: 审核列表里没找到申请单时，按申请单号到申请详情页兜底找回 SKU', async () => {
+  const page = namedPage(APPLY_OK);
+  installFakeChrome({
+    backend: page.backend,
+    page: listPage({ records: [applyRecord('old-apply', 100448634314)], detailSku: '100448634888', catalog: { '100448634888': SAME_NAME } }),
+  });
+  const lines = [];
+  const res = await publishVcItem(namedItem(), settings({ action: 'publish' }), (l) => lines.push(l), { imageMakers: makers, applyRetryMs: 1 });
+  assert.equal(res.status, 'published');
+  assert.deepEqual(res.skuIds, ['100448634888']);
+  assert.deepEqual(res.skuNames, { '100448634888': SAME_NAME });
+  assert.ok(lines.some((l) => /在申请详情页里找到了 SKU 100448634888（按申请单 new-apply）/.test(l)), lines.join('\n'));
+});
+
+test('publishVcItem: runAction 返回 ok 但未带出编号时，读回 sessionStorage 里的申请单号并找回 SKU', async () => {
+  const page = namedPage({ ok: true, messages: [], errors: [] });
+  const records = [applyRecord('mark-apply', 100448634777)];
+  installFakeChrome({ backend: page.backend, page: listPage({ records, mark: { applyId: 'mark-apply', skuIds: [], failure: null } }) });
+  const res = await publishVcItem(namedItem(), settings({ action: 'publish' }), () => {}, { imageMakers: makers, applyRetryMs: 1 });
+  assert.equal(res.status, 'published');
+  assert.equal(res.applyId, 'mark-apply');
+  assert.deepEqual(res.skuIds, ['100448634777']);
 });
 
 test('publishVcItem: 页面跳走、脚本没返回时，到落地页读回发布页存下的申请单号，再按它找 SKU', async () => {

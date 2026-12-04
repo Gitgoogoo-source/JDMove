@@ -134,7 +134,7 @@ export function createMasterController({ masterRepo, onLog, onChange }) {
     /** 点击“上架总表”：未设置时选文件夹；需授权时授权；有待写入的就写；都写完了时可以换文件夹 */
     async click() {
       if (current.state === 'prompt' || current.state === 'denied') await refresh(true);
-      const choose = current.state === 'unset' || (current.state === 'granted' && !pending && confirm(`要更换上架总表所在的文件夹吗？（现在是 ${current.handle?.name}）`));
+      const choose = current.state === 'unset' || (current.state === 'granted' && !pending && !namesPending && confirm(`要更换上架总表所在的文件夹吗？（现在是 ${current.handle?.name}）`));
       if (choose) {
         try {
           const handle = await chooseMasterDir();
@@ -146,7 +146,7 @@ export function createMasterController({ masterRepo, onLog, onChange }) {
         }
       }
       await retryNames();
-      if (current.state !== 'granted') await flush();
+      if (pending || current.state !== 'granted') await flush();
     },
 
     /**

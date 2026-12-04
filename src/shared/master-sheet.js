@@ -78,9 +78,10 @@ export function masterRecords({ item, res, now = Date.now() }) {
     sourceSku: clean(item?.skuId ?? item?.id),
   };
   const skus = [...new Set((res?.skuIds ?? []).map(clean).filter(Boolean))];
+  const canLookupSku = Boolean(clean(res?.applyId) && /^\d+$/.test(clean(res?.target?.categoryId)));
   return (skus.length ? skus : ['']).map((sku) => {
     const record = { id: `${sku || `nosku-${base.sourceSku}`}-${now}`, sku, ...base };
-    if (!res?.skuNames) return record;
+    if (!res?.skuNames || (!sku && !canLookupSku)) return record;
     const actual = sku && res.skuNames[sku];
     return {
       ...record,
@@ -132,9 +133,17 @@ const cellOf = (col, record) => (col.key === 'publishedAt' ? formatMasterTime(re
  */
 export function mergeMasterRows(existing, records) {
   const trimmed = (existing ?? []).filter((row, i) => i === 0 || (row ?? []).some((c) => clean(c)));
-  const fileHeader = (trimmed[0] ?? []).map(clean);
-  const known = new Set(fileHeader.map(headerKey));
-  const header = [...fileHeader, ...MASTER_COLUMNS.map((c) => c.header).filter((h) => !known.has(headerKey(h)))];
+  const rowWidth = (row) => {
+    let n = (row ?? []).length;
+    while (n > 0 && !clean(row[n - 1])) n -= 1;
+    return n;
+  };
+  const fileHeader = (trimmed[0] ?? []).slice(0, rowWidth(trimmed[0])).map(clean);
+  // 原有数据行可能包含无表头的用户备注列：保留全部列宽，缺失的标准列补在最后避免覆盖或截断
+  const baseWidth = Math.max(fileHeader.length, ...trimmed.slice(1).map(rowWidth));
+  const paddedHeader = Array.from({ length: baseWidth }, (_, i) => fileHeader[i] ?? '');
+  const known = new Set(paddedHeader.map(headerKey));
+  const header = [...paddedHeader, ...MASTER_COLUMNS.map((c) => c.header).filter((h) => !known.has(headerKey(h)))];
   const index = new Map(MASTER_COLUMNS.map((c) => [c.key, header.findIndex((h) => headerKey(h) === headerKey(c.header))]));
   const numberCols = new Set(MASTER_COLUMNS.filter((c) => c.number).map((c) => index.get(c.key)));
   // 原有的行：价格列里的数字文字转回数字（读文件时格子都是文字），其余原样

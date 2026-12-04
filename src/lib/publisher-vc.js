@@ -34,7 +34,7 @@ import {
 } from '../shared/apply-list.js';
 import { listingBrandTitle, listingName } from '../shared/master-sheet.js';
 import { itemBrand } from '../shared/brand-folders.js';
-import { lookupCatalogNames } from './vc-catalog-names.js';
+import { lookupApplicationSku, lookupCatalogNames } from './vc-catalog-names.js';
 
 const LOGIN_MSG = '商家后台需要重新登录';
 const NOT_OPENED_MSG = 'VC 发布页没有打开：品牌可能没有授权，或类目不在账号的产品线里（可在「编辑」中指定类目ID和品牌ID）';
@@ -325,7 +325,22 @@ async function submitVc(tabId, landTimeoutMs) {
   } catch (e) {
     error = e;
   }
-  if (result && !result.unconfirmed && (result.ok || result.confirmText || result.errors?.length || result.messages?.length)) return result;
+  if (result && !result.unconfirmed && (result.ok || result.confirmText || result.errors?.length || result.messages?.length)) {
+    if (result.ok && !result.applyId && !result.productId && !result.skuIds?.length) {
+      const mark = await publishMark(tabId, nonce);
+      if (mark && mark.failure == null && (mark.applyId || mark.productId || mark.skuIds?.length)) {
+        return {
+          ...result,
+          skuIds: Array.isArray(mark.skuIds) ? mark.skuIds.map(String) : [],
+          productId: mark.productId || '',
+          applyId: mark.applyId || '',
+          serverTime: mark.serverTime || 0,
+          saveResponses: mark.text ? [mark.text] : result.saveResponses ?? [],
+        };
+      }
+    }
+    return result;
+  }
   const landed = await waitForTabUrl(tabId, PUBLISHED_LANDING_RE, landTimeoutMs);
   if (landed) {
     const mark = await publishMark(tabId, nonce);
@@ -483,7 +498,11 @@ async function publishOnPage(tab, item, settings, log, target, ctx) {
     if (!outcome.skuIds.length) {
       const taken = outcome.applyId ? new Set() : await takenSkusFor(ctx.takenSkus);
       const want = { applyId: outcome.applyId, name: listing.expectedName || listingName(listing.brandTitle, listing.title), since, serverTime: outcome.serverTime, taken };
-      const sku = await skuFromApplyList(tab.id, want, log, ctx.applyRetryMs);
+      let sku = await skuFromApplyList(tab.id, want, log, ctx.applyRetryMs);
+      if (!sku && outcome.applyId && target?.categoryId) {
+        sku = await lookupApplicationSku({ applyId: outcome.applyId, categoryId: target.categoryId }, { tabId: tab.id }).catch(() => '');
+        if (sku) log(`在申请详情页里找到了 SKU ${sku}（按申请单 ${outcome.applyId}）`);
+      }
       if (sku) {
         const ids = [outcome.applyId && `申请单 ${outcome.applyId}`, `SKU ${sku}`].filter(Boolean).join('，');
         outcome = { ...outcome, skuIds: [sku], message: `商品已发布（${ids}）` };

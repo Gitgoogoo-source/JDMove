@@ -2,31 +2,56 @@ import { closeTab, navigateTab, openWorkTab, runInPage } from './chrome-env.js';
 
 export const VC_CATALOG_URL = 'https://wares-jdm.jd.com/ware/wareList?businessModel=1';
 const SKU_PER_QUERY = 10;
-const QUERY_WAIT_MS = 6000;
+const QUERY_WAIT_MS = 10000;
 
 /** 主世界：用「全部商品」的 SKU 编码查询，从商品行或展开后的 SKU 行读取名称。 */
 export async function readCatalogNamesInPage(skus, waitMs) {
   if (location.hostname !== 'wares-jdm.jd.com' || location.pathname !== '/ware/wareList') return {};
+  const RETRY_QUERY_MS = 2000;
   const timeout = Date.now() + waitMs;
   const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
   const visible = (el) => el.getClientRects().length > 0;
+  const findControls = () => ({
+    field: [...document.querySelectorAll('input')].find((el) =>
+      visible(el) && [...(el.labels ?? [])].some((label) => label.textContent.trim() === 'SKU编码')),
+    button: [...document.querySelectorAll('button')].find((el) => visible(el) && el.textContent.trim() === '查询' && !el.disabled),
+    catalog: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() === '全部商品',
+  });
   let field;
   let button;
+  let switchedTab = false;
   do {
-    field = [...document.querySelectorAll('input')].find((el) =>
-      visible(el) && [...(el.labels ?? [])].some((label) => label.textContent.trim() === 'SKU编码'));
-    button = [...document.querySelectorAll('button')].find((el) => visible(el) && el.textContent.trim() === '查询' && !el.disabled);
-    const catalog = document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() === '全部商品';
+    let catalog;
+    ({ field, button, catalog } = findControls());
+    if (!catalog && !switchedTab) {
+      const allTab = [...(document.querySelectorAll('[role="tab"]') ?? [])].find((el) => el.textContent.trim() === '全部商品');
+      if (allTab) {
+        allTab.click();
+        switchedTab = true;
+      }
+    }
     if (field && button && catalog) break;
     if (Date.now() >= timeout) return {};
     await pause();
   } while (true);
 
+  const query = skus.join(',');
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  setValue.call(field, skus.join(','));
-  field.dispatchEvent(new Event('input', { bubbles: true }));
-  await Promise.resolve();
-  button.click();
+  const submit = async () => {
+    const controls = findControls();
+    if (controls.field) field = controls.field;
+    if (controls.button) button = controls.button;
+    if (!field || !button) return false;
+    if (field.value !== query) {
+      setValue.call(field, query);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    }
+    button.click();
+    return true;
+  };
+  await submit();
+  let lastSubmit = Date.now();
 
   const wanted = new Set(skus);
   const read = () => {
@@ -60,6 +85,11 @@ export async function readCatalogNamesInPage(skus, waitMs) {
   for (;;) {
     const names = read();
     if (Object.keys(names).length === wanted.size || Date.now() >= timeout) return names;
+    // 列表首屏的默认全量查询（较慢）可能后于首次筛选返回并覆盖表格数据，定时重查一次避免空等超时
+    if (Date.now() - lastSubmit >= RETRY_QUERY_MS) {
+      await submit();
+      lastSubmit = Date.now();
+    }
     await pause();
   }
 }
@@ -70,7 +100,13 @@ export async function lookupCatalogNames(skuIds, { tabId } = {}) {
   if (!skus.length) return {};
   const tab = tabId == null ? await openWorkTab(VC_CATALOG_URL, { active: false }) : null;
   try {
-    if (!tab) await navigateTab(tabId, VC_CATALOG_URL);
+    if (!tab) {
+      const landed = await navigateTab(tabId, VC_CATALOG_URL);
+      // 发布页自身的跳走（activeTab=ApplyWare）可能抢先完成，落到审核页时再跳一次到全部商品
+      if (landed?.url && new URL(landed.url).searchParams.get('activeTab')) {
+        await navigateTab(tabId, VC_CATALOG_URL);
+      }
+    }
     const names = {};
     for (let offset = 0; offset < skus.length; offset += SKU_PER_QUERY) {
       const group = skus.slice(offset, offset + SKU_PER_QUERY);
@@ -107,16 +143,17 @@ export async function readSkuInApplyDetailsPage(applyId, waitMs) {
 }
 
 /** 列表之外的旧申请也能按精确申请单号重查 SKU。 */
-export async function lookupApplicationSku({ applyId, categoryId }) {
+export async function lookupApplicationSku({ applyId, categoryId }, { tabId } = {}) {
   if (!/^[\w-]{4,64}$/.test(applyId ?? '') || !/^\d+$/.test(categoryId ?? '')) return '';
   const url = new URL('https://wares-jdm.jd.com/vcProductPublish/detail');
   url.search = new URLSearchParams({ categoryId, publishPageType: '8', applyId });
-  const tab = await openWorkTab(url.href, { active: false });
+  const tab = tabId == null ? await openWorkTab(url.href, { active: false }) : null;
   try {
-    const sku = await runInPage(tab.id, [], readSkuInApplyDetailsPage, [applyId, QUERY_WAIT_MS]);
+    if (!tab) await navigateTab(tabId, url.href);
+    const sku = await runInPage(tab?.id ?? tabId, [], readSkuInApplyDetailsPage, [applyId, QUERY_WAIT_MS]);
     return /^\d{6,20}$/.test(sku ?? '') ? sku : '';
   } finally {
-    await closeTab(tab.id);
+    if (tab) await closeTab(tab.id);
   }
 }
 

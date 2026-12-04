@@ -228,6 +228,11 @@ test('runAction: 既没有申请单号也没有商品编号、SKU 时不算成�
   assert.equal(empty.ok, false);
   assert.match(empty.messages.join(), /发布接口没有返回商品编号/);
   assert.equal(empty.unconfirmed, true);
+
+  const zero = await publishPage('{"code":200,"data":{"productId":0,"skuIdList":[0]}}').B.runAction('vc_publish', { timeoutMs: 5000 });
+  assert.equal(zero.ok, false);
+  assert.equal(zero.unconfirmed, true);
+  assert.deepEqual([...zero.skuIds], []);
 });
 
 test('runAction: 编号包在多层 data/result 里时按键名深搜取到', async () => {

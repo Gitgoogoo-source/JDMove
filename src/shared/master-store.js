@@ -17,7 +17,8 @@ export function createMasterRepository(storage) {
   };
   /** @returns {Promise<import('./master-sheet.js').MasterRecord[]>} */
   const load = async () => (await storage.get(MASTER_KEY)) ?? [];
-  const needsName = (r) => r.nameStatus === 'pending';
+  const canLookup = (r) => Boolean(r.sku || (r.applyId && /^\d+$/.test(String(r.categoryId ?? ''))));
+  const needsName = (r) => r.nameStatus === 'pending' && canLookup(r);
   const isPending = (r) => !r.writtenAt && !(needsName(r) && !r.sku);
 
   return {

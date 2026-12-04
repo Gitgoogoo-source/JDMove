@@ -189,7 +189,7 @@
   // 读取见 src/shared/apply-list.js 的 readPublishMarkInPage，键名两边要一致
   const PUBLISH_MARK_KEY = '__jdmove_publish__';
   const idField = (text, name) => (String(text || '').match(new RegExp(`"${name}"\\s*:\\s*"?(\\d{6,20})`)) || [])[1] || '';
-  const idText = (v) => (v != null && /^\d{1,20}$/.test(String(v).trim()) ? String(v).trim() : '');
+  const idText = (v) => (v != null && /^\d{6,20}$/.test(String(v).trim()) ? String(v).trim() : '');
   // 申请单号：字母数字（实测 32 位十六进制），也兼容纯数字
   const applyIdText = (v) => (v != null && /^[\w-]{4,64}$/.test(String(v).trim()) ? String(v).trim() : '');
   /** 在返回里按键名深搜所有编号（最多 6 层） */

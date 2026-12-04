@@ -18,7 +18,8 @@ import { reconcileMasterNames } from '../src/lib/vc-catalog-names.js';
 import { itemBrand, UNKNOWN_BRAND } from '../src/shared/brand-folders.js';
 import { buildXlsx } from '../src/shared/xlsx-write.js';
 import { readXlsxSheets } from '../src/shared/xlsx-read.js';
-import { readZipEntries, unzipEntry } from '../src/shared/zip.js';
+import { patchXlsxTextCells } from '../src/shared/xlsx-edit.js';
+import { readZipEntries, replaceZipEntry, unzipEntry } from '../src/shared/zip.js';
 import { fakeDir } from './helpers/fake-fs.js';
 
 const HEADER = MASTER_COLUMNS.map((c) => c.header);
@@ -241,4 +242,53 @@ test('appendMasterFile：文件读不出来时不覆盖', async () => {
   await (await dir.getFileHandle(MASTER_FILE_NAME, { create: true })).createWritable().then((w) => w.write(new Uint8Array([1, 2, 3])));
   await assert.rejects(appendMasterFile(dir, masterRecords({ item: item(), res: { skuIds: ['1'], listing }, now: AT })), /读不出来/);
   assert.deepEqual([...dir.read(MASTER_FILE_NAME)], [1, 2, 3]);
+});
+
+test('mergeMasterRows：保留超过表头长度的无表头备注列，且缺失的标准列补在所有列之后不覆盖原数据', () => {
+  const existing = [
+    ['被误改的A1', '商品上架名称', '市场价', '京东价', '采购价', '协议价', '商品编码sku', '上架参考链接', '69码', '上架时间'],
+    ['润本', '皴裂膏', '33.9', '28.7', '25.46', '26.8', '100460902678', 'https://item.jd.com/100151222765.html', '', '2026-12-02 23:14', '图片重新做', '这个位置已填写在线表格'],
+  ];
+  const records = masterRecords({ item: item(), res: { skuIds: ['100448634999'], listing }, now: AT });
+  const res = mergeMasterRows(existing, records);
+  assert.equal(res.header.length, 13);
+  assert.equal(res.header[10], '');
+  assert.equal(res.header[11], '');
+  assert.equal(res.header[12], '品牌');
+  assert.equal(res.body[0][10], '图片重新做');
+  assert.equal(res.body[0][11], '这个位置已填写在线表格');
+  assert.equal(res.body[1][0], '');
+  assert.equal(res.body[1][12], '维达（Vinda）');
+
+  // 表头齐全时也保留无表头备注列
+  const intact = [[...HEADER], existing[1]];
+  const res2 = mergeMasterRows(intact, records);
+  assert.equal(res2.header.length, 12);
+  assert.equal(res2.body[0][10], '图片重新做');
+  assert.equal(res2.body[0][11], '这个位置已填写在线表格');
+  assert.equal(res2.body[1][0], '维达（Vinda）');
+});
+
+test('masterRecords + createMasterRepository：没拿到 SKU 且没有申请单号时，不卡死在待核对，直接写入总表留空 SKU', async () => {
+  const storage = memory();
+  const repo = createMasterRepository(storage);
+  const [r] = masterRecords({ item: item(), res: { skuIds: [], skuNames: {}, applyId: '', listing }, now: AT });
+  assert.equal(r.sku, '');
+  assert.equal(r.name, '维达棉韧抽纸 3层100抽*36包');
+  assert.equal(r.nameStatus, undefined);
+  await repo.add([r]);
+  assert.equal((await repo.pending()).length, 1);
+  assert.equal((await repo.namesPending()).length, 0);
+});
+
+test('patchXlsxTextCells：工作表里省略 r 属性的 <row> 和 <c> 也能按顺位精准更新名称', async () => {
+  const sku = '100350489833';
+  const base = buildXlsx([{ name: '上架总表', rows: [['商品编码sku', '商品上架名称'], [sku, MASTER_NAME_PENDING]] }]);
+  const entries = readZipEntries(base);
+  const xml = new TextDecoder().decode(await unzipEntry(entries.get('xl/worksheets/sheet1.xml')));
+  const noRef = xml.replace(/<row r="\d+">/g, '<row>').replace(/<c r="[A-Z]+\d+"/g, '<c');
+  const bytes = replaceZipEntry(entries, 'xl/worksheets/sheet1.xml', new TextEncoder().encode(noRef));
+  const patched = await patchXlsxTextCells(bytes, '上架总表', [{ row: 2, column: 1, name: '白猫测试商品' }]);
+  const [sheet] = await readXlsxSheets(patched);
+  assert.deepEqual(sheet.rows, [['商品编码sku', '商品上架名称'], [sku, '白猫测试商品']]);
 });
