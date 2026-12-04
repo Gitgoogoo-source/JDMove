@@ -231,3 +231,59 @@ test('DOM 兜底读取参数优先取 [title] 完整值，且价格跳过“为�
   assert.deepEqual(JSON.parse(JSON.stringify(raw.params)), [['功效', '清新口气 亮白 去牙渍']]);
   assert.equal(raw.priceText, '¥17.90');
 });
+
+test('主图采集过滤 mainImageVO 视频封面与规格入口，DOM 兜底跳过播放图标与视频缩略图', async () => {
+  const biz = {
+    ...HEALTH_BIZ,
+    mainImageVO: {
+      mainImageArea: { imageUrl: 'jfs/t1/1/2/3/m1.png' },
+      carouselArea: [
+        {
+          imageUrl: 'https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m1.png.avif',
+          siteType: '2',
+          videos: [{ cover: 'https://jvod.300hu.com/v1.jpg', playUrl: 'https://jvod.300hu.com/v1.mp4' }],
+        },
+        {
+          imageUrl: 'https://m.360buyimg.com/ceco/jfs/t1/9/8/7/video-cover.jpg.avif',
+          siteType: '2',
+          videos: [{ cover: 'https://m.360buyimg.com/ceco/jfs/t1/9/8/7/video-cover.jpg', playUrl: 'https://jvod.300hu.com/v2.mp4' }],
+        },
+        { imageUrl: 'https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m1.png.avif', siteType: '1' },
+        { imageUrl: 'https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m2.jpg.avif', siteType: '1' },
+        { siteType: '3' },
+      ],
+    },
+  };
+  const raw = await loadPage({ url: 'https://item.jd.com/100215145690.html', tree: fiber(biz) }).extractItem({ scrollDetail: false, detailWaitMs: 0 });
+  assert.deepEqual(normalizeProduct(raw).mainImages, [
+    'https://img14.360buyimg.com/sku/jfs/t1/1/2/3/m1.png',
+    'https://img14.360buyimg.com/sku/jfs/t1/1/2/3/m2.jpg',
+  ]);
+
+  const videoItem = { querySelector: (sel) => (sel === '.thumbnails-play-icon' ? {} : null) };
+  const imgItem = { querySelector: () => null };
+  const makeImg = (src, cls, parent) => ({
+    src,
+    className: cls,
+    getAttribute: () => null,
+    closest: (sel) => (sel === '.item' ? parent : sel === '.play-btn' && cls === 'icon' ? {} : null),
+  });
+  const thumbImgs = [
+    makeImg('https://m.360buyimg.com/ceco/jfs/t1/9/8/7/video-cover.jpg.avif', 'image', videoItem),
+    makeImg('https://img12.360buyimg.com/imagetools/jfs/t1/1/play.png', 'thumbnails-play-icon', videoItem),
+    makeImg('https://img12.360buyimg.com/imagetools/jfs/t1/1/play.png', 'icon', null),
+    makeImg('https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m1.png.avif', 'image', imgItem),
+    makeImg('https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m2.jpg.avif', 'image', imgItem),
+    makeImg('https://img10.360buyimg.com/pcpubliccms/s228x228_jfs/t1/1/2/3/m3.jpg.avif', 'image', imgItem),
+  ];
+  const dom = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === '[class*="thumb"] img' ? thumbImgs : []),
+  };
+  const domRaw = await loadPage({ url: 'https://item.jd.com/100215145690.html', dom }).extractItem({ scrollDetail: false, detailWaitMs: 0 });
+  assert.deepEqual(normalizeProduct(domRaw).mainImages, [
+    'https://img14.360buyimg.com/sku/jfs/t1/1/2/3/m1.png',
+    'https://img14.360buyimg.com/sku/jfs/t1/1/2/3/m2.jpg',
+    'https://img14.360buyimg.com/sku/jfs/t1/1/2/3/m3.jpg',
+  ]);
+});

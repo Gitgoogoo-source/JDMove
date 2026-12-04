@@ -2,9 +2,10 @@
 // 页面结构经常改版，因此每项数据都有多套兜底策略；归一化在扩展侧完成。
 (() => {
   const NS = (window.__JDMOVE__ = window.__JDMOVE__ || {});
-  if (NS.extractItem && NS.extractPrice && NS.extractSkuIds && NS.extractSkuIdsWithTitles && NS.extractBgAware) return;
+  if (NS.extractItem && NS.extractPrice && NS.extractSkuIds && NS.extractSkuIdsWithTitles && NS.extractBgAware && NS.extractVideoFiltered) return;
   NS.extractSkuIdsWithTitles = true;
   NS.extractBgAware = true;
+  NS.extractVideoFiltered = true;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const text = (el) => (el ? (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() : '');
@@ -97,7 +98,11 @@
     const images = [];
     const mainArea = b.mainImageVO && b.mainImageVO.mainImageArea;
     if (mainArea && mainArea.imageUrl) images.push(jfsOf(mainArea.imageUrl));
-    for (const c of (b.mainImageVO && b.mainImageVO.carouselArea) || []) images.push(jfsOf(c.imageUrl));
+    for (const c of (b.mainImageVO && b.mainImageVO.carouselArea) || []) {
+      // siteType === '2' 或带 videos 的条目是主图视频封面（如采销讲解视频封面），不是商品主图；siteType === '3' 是规格参数入口
+      if (!c || String(c.siteType) === '2' || (Array.isArray(c.videos) && c.videos.length)) continue;
+      images.push(jfsOf(c.imageUrl));
+    }
     // 规格：每个按钮的 skuList 表示包含该规格值的 SKU，逐维汇总得到每个 SKU 的规格组合
     const bySku = {};
     for (const dim of (b.colorSizeVO && b.colorSizeVO.colorSizeList) || []) {
@@ -196,11 +201,20 @@
     return pairs.filter(([k, v]) => k && v && k.length <= 20);
   }
 
+  const isVideoThumb = (img) => {
+    const cls = String(img.className || '');
+    if (/play-icon/i.test(cls)) return true;
+    if (img.closest && img.closest('.play-btn')) return true;
+    const item = img.closest && img.closest('.item');
+    return Boolean(item && item.querySelector && item.querySelector('.thumbnails-play-icon'));
+  };
+
   function mainImages() {
     const sels = ['#spec-list img', '.spec-list img', '.lh li img', '[class*="thumb"] img', '[class*="preview"] img', '#spec-img', '[class*="main-img"] img'];
     const urls = [];
     for (const s of sels) {
       for (const img of qsa(s)) {
+        if (isVideoThumb(img)) continue;
         const u = img.getAttribute('data-url') || img.getAttribute('data-origin') || img.getAttribute('data-src') || img.currentSrc || img.src;
         if (u && /360buyimg\.com/.test(u)) urls.push(u);
       }

@@ -8,8 +8,10 @@ import { toHalfWidth } from './text.js';
 export const isExactTotal = (attr) => attr.title === '总净含量' && attr.kind === 'numbers';
 export const isExactQuantity = (attr) => attr?.kind === 'numbers' || (attr?.kind === 'input' && Boolean(attr?.suffix));
 
+const DUAL_NET_SUFFIX_RE = /^(?:mL\/g|g\/mL)$/i;
 const fixedQuantity = (attr) => attr.kind === 'input' && (
-  (attr.title === '销售规格' && attr.suffix === '块') || (attr.title === '总净含量' && /^(?:g|mL)$/i.test(attr.suffix))
+  (attr.title === '销售规格' && attr.suffix === '块')
+  || (attr.title === '总净含量' && (/^(?:g|mL)$/i.test(attr.suffix) || DUAL_NET_SUFFIX_RE.test(attr.suffix)))
 );
 const singleSegmentNumbers = (attr) => attr.kind === 'numbers' && attr.segments?.length === 1 && Boolean(attr.segments[0]?.units?.length);
 const PACK_LABEL = '包装规格';
@@ -24,7 +26,7 @@ export const COUNT_UNIT_FALLBACKS = Object.freeze({
 // 下拉选项全部使用同一计数单位时（层数、抽数、单包抽数、单包片数），缺参数可从规格取对应单位
 const SPEC_SELECT_UNITS = ['层', '抽', '片'];
 const SELECT_UNIT_RE = new RegExp(`(${SPEC_SELECT_UNITS.join('|')})(?:及?(?:以上|以下))?$`);
-const NUMBER_WITH_UNIT_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*([a-z\u4e00-\u9fff]*)$/i;
+const NUMBER_WITH_UNIT_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*([a-z\u4e00-\u9fff]*(?:\/[a-z\u4e00-\u9fff]+)?)$/i;
 const BOUND_LABEL_RE = /^(?:[<>≤≥]=?\s*(\d+(?:\.\d+)?)\s*([a-z\u4e00-\u9fff]*)|(\d+(?:\.\d+)?)\s*([a-z\u4e00-\u9fff]+?)及?(?:以上|以下))$/i;
 
 /**
@@ -119,7 +121,8 @@ export function skuQuantityValue(attr, raw, units = {}) {
   const single = singleSegmentNumbers(attr);
   if (!fixed && !single) return undefined;
   const strict = fixed || STRICT_PARAM_TITLES.has(attr.title);
-  const allowed = fixed ? [attr.suffix] : attr.segments[0].units;
+  const dualNet = fixed && DUAL_NET_SUFFIX_RE.test(attr.suffix);
+  const allowed = fixed ? (dualNet ? ['mL', 'g'] : [attr.suffix]) : attr.segments[0].units;
   if (raw == null) {
     if (fixed) return '';
     if (strict) return undefined;
@@ -138,8 +141,9 @@ export function skuQuantityValue(attr, raw, units = {}) {
   const from = m[2].toLowerCase();
   if (!from) {
     const inferred = !strict ? allowed.find((u) => units?.[u] != null && Number(units[u]) === amount) : null;
-    return `${amount}${inferred || allowed[0]}`;
+    return `${amount}${inferred || (dualNet ? attr.suffix : allowed[0])}`;
   }
+  if (dualNet && from === attr.suffix.toLowerCase()) return `${amount}${attr.suffix}`;
   const exact = allowed.find((u) => u.toLowerCase() === from);
   if (exact) return `${amount}${exact}`;
   const group = UNIT_GROUPS.find((g) => from in g);

@@ -396,3 +396,65 @@ test('卫生巾无星号清单（卫生巾1箱）与日安裤/安睡裤规格（
     wareInfo: { category_id: '7057', sale_attributes: '[{"saleName":"规格","saleValue":"L 9-14kg"}]' },
   })['适用体重'], undefined);
 });
+
+test('身体护理：无规格单品标题互证、多行分号清单与异规格套装总净含量均可解析且守住安全边界', () => {
+  const mapOf = (raw) => Object.fromEntries(normalizeProduct(raw).params.map((x) => [x.name, x.value]));
+
+  // 100221108551：单 SKU 无 colorSizeVO/saleDims，清单与标题同为 30g 且无多件词
+  const cream = normalizeProduct({
+    skuId: '100221108551',
+    domTitle: '凡士林特润修护雪融霜30g 保湿润肤不含烟酰胺留香身体乳两款随机发',
+    packList: '凡士林特润修护雪融霜30g',
+    wareInfo: { category_id: '27505' },
+  });
+  assert.equal(Object.fromEntries(cream.params.map((x) => [x.name, x.value]))['总净含量'], '30g');
+  assert.equal(withPackListParams(cream), cream, '单品互证保持幂等');
+
+  // 单品安全边界：标题与清单容量不同、含多件或赠品词时不误判
+  assert.equal(mapOf({ domTitle: '雪融霜30g*3', packList: '雪融霜30g' })['总净含量'], undefined);
+  assert.equal(mapOf({ domTitle: '雪融霜60g', packList: '雪融霜30g' })['总净含量'], undefined);
+  assert.equal(mapOf({ domTitle: '雪融霜套装30g', packList: '雪融霜30g' })['总净含量'], undefined);
+  assert.equal(mapOf({ domTitle: '雪融霜买一送一30g', packList: '雪融霜30g' })['总净含量'], undefined);
+
+  // 100275865810：多行分号结尾的无乘数清单 + 含香型加号的规格
+  const handCream = normalizeProduct({
+    skuId: '100275865810',
+    domTitle: '凡士林【热卖百万】微醺护手霜草莓香+葡萄香50ml*2保湿补水嫩滑留香',
+    packList: '凡士林保湿莹亮手甲精华霜莓语果香50ml；\n凡士林滋润柔嫩手甲精华霜葡醉清香50ml',
+    wareInfo: { category_id: '16783', sale_attributes: '[{"saleName":"规格","saleValue":"【微醺】葡萄+草莓香50ml*2"}]' },
+  });
+  assert.deepEqual(Object.fromEntries(handCream.params.map((x) => [x.name, x.value])), { 总净含量: '100mL', 包装规格: '2件' });
+  assert.equal(withPackListParams(handCream), handCream, '多行同规格清单保持幂等');
+
+  // 100215145690：多行异容量套装（400+100+30=530ml）+ 无数字营销标签“【大容量加赠】”
+  const lotionSet = normalizeProduct({
+    skuId: '100215145690',
+    domTitle: '凡士林密集修护滋润身体乳套装补水保湿持久留香530ml',
+    packList: '凡士林(Vaseline)特润修护清香润肤露400ml；\n凡士林(Vaseline)特润修护清香润肤露100ml；\n凡士林身体乳30ml（香型款式随机）',
+    wareInfo: { category_id: '27505', sale_attributes: '[{"saleName":"规格","saleValue":"【大容量加赠】密集滋润530ml"}]' },
+  });
+  assert.deepEqual(Object.fromEntries(lotionSet.params.map((x) => [x.name, x.value])), { 总净含量: '530mL', 包装规格: '3件' });
+  assert.equal(withPackListParams(lotionSet), lotionSet, '多行异容量套装保持幂等');
+
+  // 异容量多行清单安全边界：总量冲突、带数字的赠品括号、标签行或含赠品行均拒绝
+  assert.equal(mapOf({
+    packList: '身体乳400ml；\n身体乳100ml',
+    wareInfo: { sale_attributes: '[{"saleName":"规格","saleValue":"【大容量加赠】密集滋润530ml"}]' },
+  })['总净含量'], undefined);
+  assert.equal(mapOf({
+    packList: '身体乳400ml；\n身体乳100ml',
+    wareInfo: { sale_attributes: '[{"saleName":"规格","saleValue":"【加赠30ml】密集滋润500ml"}]' },
+  })['总净含量'], undefined);
+  assert.equal(mapOf({ packList: '身体乳50ml\n净含量：50ml' })['总净含量'], undefined);
+  assert.equal(mapOf({ packList: '身体乳400ml；\n赠品身体乳30ml' })['总净含量'], undefined);
+
+  // 16783 护手霜模板总净含量（ShopAttrInput, suffix=mL/g）单位换算与校验
+  const handTpl = JSON.parse(readFileSync(new URL('../templates/vc/16783.json', import.meta.url)));
+  const handNet = vcTemplateSkuAttrs(handTpl).filter((a) => a.title === '总净含量');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '100mL' }).numbers['总净含量'], '100mL');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '0.5L' }).numbers['总净含量'], '500mL');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '0.2kg' }).numbers['总净含量'], '200g');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '100' }).numbers['总净含量'], '100mL/g');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '100mL/g' }).numbers['总净含量'], '100mL/g');
+  assert.equal(skuQuantityFields(handNet, { 总净含量: '3包' }).numbers['总净含量'], '');
+});

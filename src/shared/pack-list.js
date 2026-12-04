@@ -25,6 +25,7 @@ const TOOTHPASTE_TRAILING_COUNT = /(?<![\d.])([1-9]\d*)\s*(支)装?$/;
 const TOOTHPASTE_ACCESSORY_WORD = /牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器/;
 const TOOTHPASTE_TRAILING_ACCESSORY = /(?:\s*[+＋]\s*|\s*(?:另|再)?[赠送]\s*)(?:(?:\d+\s*[支把个盒套]?)?[\u4e00-\u9fffA-Za-z]*?(?:牙刷|去渍刷|软毛刷|刷头|漱口杯|牙刷杯|牙杯|牙线|刮舌器)(?:\s*[*×x]?\s*\d+\s*[支把个盒套]?)?)\s*$/i;
 const PACKAGING_ONLY = /^(?:外包装|包装盒|包装袋|礼盒)\s*[*×x]\s*[1-9]\d*\s*[个件盒袋]?$/i;
+const PACK_LABEL_LINE = /^(?:规格|净含量|总净含量|容量|重量|包装|型号|保质期)\s*[：:]/;
 const ORAL_CARE_COUNT = /^(?:牙膏|牙刷)\s*[*×x]\s*([1-9]\d*)\s*支?$/i;
 const POD_UNSAFE = /[+＋赠送]|\d\s*[-~～至到]\s*\d/;
 const POD_MULT_RE = /(?<![\d.])([1-9]\d*)\s*颗\s*[*×x]\s*([1-9]\d*)(?!\s*(?:mg|毫克|kg|千克|公斤|斤|g|克|ml|毫升|l|升|[\d.]))/gi;
@@ -155,6 +156,10 @@ function readSize(value, corroboratingList, { toothpaste = false, allowTrailingC
     ),
   );
   let checked = allowHeadPlus ? head.replaceAll('+', '') + text.slice(matches[0].index) : text;
+  if (corroboratingList?.isTotal) {
+    // 清单已逐项合计出总量，规格里的无数字营销括号（如“【大容量加赠】”）只是标签，不代表清单外的赠品。
+    checked = checked.replace(/【[^】\d]*】|\[[^\]\d]*\]/g, '');
+  }
   if (corroboratingList?.count && text.includes('+')) {
     // 清单已列明数量。“【280g×2】石榴+椰香”里加号后的名称不是另一项计量。
     if (matches.length === 1 && /[】\]]/.test(tail)) checked = checked.replaceAll('+', '');
@@ -189,10 +194,12 @@ function readSize(value, corroboratingList, { toothpaste = false, allowTrailingC
   else if (trailingOk) suffix = suffix.slice(0, trailing.index);
   if (MORE_COUNTS.test(prefix) || MORE_COUNTS.test(suffix) || /^\s*[.\d/]/.test(suffix)) return null;
   const count = copies?.[2] ?? adjacent?.[1] ?? (trailingOk ? trailing[1] : null);
+  const isTotal = Boolean(corroboratingList?.isTotal && count == null && sameSize(size, corroboratingList));
   return {
     ...size,
     count: count == null ? null : Number(count),
     container: copies?.[3] || copies?.[1] || adjacent?.[2] || (trailingOk ? trailing[2] || '' : ''),
+    ...(isTotal ? { isTotal: true } : {}),
   };
 }
 
@@ -226,15 +233,25 @@ function readPackList(value, { toothpaste = false } = {}) {
       return { n: total, unit: first.unit, count, container, isTotal: true, multiLine: true };
     }
   }
-  const joined = text.includes('+');
-  const lines = text.trim().split(joined ? /\s*\+\s*/ : /[\r\n]+/).map((line) => line.trim());
-  if (joined && lines.some((line) => !/[\u4e00-\u9fff]/.test(line))) return null;
+  const joined = !/[\r\n]/.test(text) && text.includes('+');
+  const lines = text.trim()
+    .split(joined ? /\s*\+\s*/ : /[\r\n]+/)
+    .map((line) => line.trim().replace(/[;、,。]+$/, '').trim())
+    .filter(Boolean);
+  if (!lines.length) return undefined;
+  if (lines.length > 1 && lines.some((line) => !/[\u4e00-\u9fff]/.test(line) || PACK_LABEL_LINE.test(line))) return null;
   if (lines.length <= 1) return readSize(lines[0], null, { toothpaste, allowTrailingContainer: true });
   const sizes = lines.map((line) => readSize(line, null, { toothpaste, allowTrailingContainer: true }));
   const first = sizes[0];
   const units = new Set(sizes.map((size) => size?.container).filter(concreteUnit));
-  if (units.size > 1 || sizes.some((size) => !size?.n || size.isTotal || (!joined && !size.count) || !sameSize(size, first))) return null;
-  return { ...first, count: sizes.reduce((total, size) => total + (size.count ?? 1), 0), container: [...units][0] || '', multiLine: true };
+  if (units.size > 1 || sizes.some((size) => !size?.n || size.isTotal || size.unit !== first.unit)) return null;
+  const count = sizes.reduce((total, size) => total + (size.count ?? 1), 0);
+  const container = [...units][0] || '';
+  if (sizes.every((size) => sameSize(size, first))) {
+    return { ...first, count, container, multiLine: true };
+  }
+  const total = Number(sizes.reduce((sum, size) => sum + size.n * (size.count ?? 1), 0).toFixed(6));
+  return { n: total, unit: first.unit, count, container, isTotal: true, multiLine: true };
 }
 
 function currentAttributes(product) {
@@ -441,7 +458,14 @@ export function withPackListParams(product) {
       : null;
   if (size && perItemSizes.some((s) => !sameSize(s, size) && (s === perItem || s.count != null || !sameSize(s, total)))) return result();
   if (total && totalSizes.some((s) => !sameSize(s, total))) return result();
-  const corroborated = count == null && list?.n && !list.isTotal && specs.some((s) => s?.n && !s.isTotal);
+  const title = toHalfWidth(product.title);
+  // 无规格的单品（没有 colorSizeVO/saleDims）：清单与标题给出同一份单一含量且不含多件词时相互印证。
+  const titleSize = !specTexts.length && count == null && list?.n && !list.isTotal
+    && ![packList, title].some((value) => MULTI_PACK.test(toHalfWidth(value)))
+    ? readSize(title)
+    : null;
+  const titleCorroborated = Boolean(titleSize?.n && !titleSize.isTotal && titleSize.count == null && sameSize(titleSize, list));
+  const corroborated = count == null && list?.n && !list.isTotal && (specs.some((s) => s?.n && !s.isTotal) || titleCorroborated);
   if (!net && total && (totalSizes.length > 0 || count === 1 || (count && measuredPerItem) || corroborated)) {
     extra.push({ name: '总净含量', value: total.n + total.unit });
   }
@@ -450,7 +474,6 @@ export function withPackListParams(product) {
   }
   const forms = PACK_FORM_NAMES.map((name) => toHalfWidth(param(name)).trim().match(PACK_FORM)?.[1]).filter(concreteUnit);
   // 清单与所选规格都标一份相同含量，且参数明确了包装形式（牙膏无包装形式参数，非多件装时即单支）。
-  const title = toHalfWidth(product.title);
   const singlePack = corroborated && forms.length && ![packList, ...specTexts].some((value) => MULTI_PACK.test(value));
   const singleToothpaste = toothpaste && corroborated
     && ![packList, ...specTexts, title].some((value) => MULTI_PACK.test(toHalfWidth(value)))

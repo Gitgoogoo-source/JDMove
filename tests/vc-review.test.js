@@ -21,6 +21,7 @@ import {
 import { pickOption, plannedKey, reviewPropAttrs, reviewSkuAttrs } from '../src/shared/vc-review-attrs.js';
 import { findCatalogTemplate, vcTemplateCategory, vcTemplateAttrs, vcTemplateLeaves, vcTemplateSkuAttrs } from '../src/shared/vc-templates.js';
 import { vcPreflight } from '../src/shared/vc-plan.js';
+import { normalizeProduct } from '../src/shared/product-normalize.js';
 import { mergeSettings } from '../src/shared/settings.js';
 
 const read = (f) => JSON.parse(fs.readFileSync(new URL(`../templates/vc/${f}`, import.meta.url), 'utf8'));
@@ -755,4 +756,86 @@ test('女性护理（七度空间 16800 卫生巾 / 21489 日安裤）：包数�
   assert.equal(pants.ready, true, JSON.stringify(pants.issues));
   assert.equal(byTitle(pants.skuAttrs, '尺码').value, 'M-L');
   assert.equal(byTitle(pants.skuAttrs, '总片数').value, '66片');
+});
+
+test('身体护理（凡士林 27505 身体乳 / 16783 护手霜）：单品、双支组合与异容量套装完整通过发布前检查', () => {
+  const byTitle = (list, title) => list.find((a) => a.title === title);
+  const lotionTpl = findCatalogTemplate(catalog, ['16750', '16753', '27505']);
+  const handTpl = findCatalogTemplate(catalog, ['16750', '16753', '16783']);
+  const common = {
+    brandText: '凡士林（Vaseline）',
+    mainImages: [IMG],
+    detailImages: [IMG],
+    priceText: '29.9',
+  };
+
+  // 100221108551：单 SKU 身体乳 30g
+  const single = buildReview({
+    product: normalizeProduct({
+      ...common,
+      skuId: '100221108551',
+      domTitle: '凡士林特润修护雪融霜30g 保湿润肤不含烟酰胺留香身体乳两款随机发',
+      crumbs: ['个人护理', '身体护理', '身体乳/霜/油/喷雾/素颜霜', '凡士林（Vaseline）'],
+      packList: '凡士林特润修护雪融霜30g',
+      params: [
+        ['香型', '木质香'], ['功效', '舒缓 保湿'], ['保质期', '3年'],
+        ['批准文号/备案编号', '皖G装网备字2024000333'], ['是否特殊化妆品', '非特殊化妆品'],
+        ['产品（注册/备案）名称', '凡士林特润修护精华霜'],
+      ],
+      wareInfo: { category_id1: '16750', category_id2: '16753', category_id: '27505', brand_id: '155472', model: '身体乳', length: '50', width: '50', height: '35', weight: '0.06' },
+    }),
+    edits: PRICES,
+    settings,
+    template: lotionTpl,
+  });
+  assert.equal(single.ready, true, JSON.stringify(single.issues));
+  assert.equal(byTitle(single.skuAttrs, '总净含量').value, '30g');
+
+  // 100275865810：护手霜 50ml*2
+  const hand = buildReview({
+    product: normalizeProduct({
+      ...common,
+      skuId: '100275865810',
+      domTitle: '凡士林【热卖百万】微醺护手霜草莓香+葡萄香50ml*2保湿补水嫩滑留香',
+      crumbs: ['个人护理', '身体护理', '护手霜/手膜/手部精华', '凡士林（Vaseline）'],
+      packList: '凡士林保湿莹亮手甲精华霜莓语果香50ml；\n凡士林滋润柔嫩手甲精华霜葡醉清香50ml',
+      params: [['功效', '保湿修护 保湿滋润 芳香保湿'], ['保质期', '1095天'], ['是否消字号商品', '非消字号']],
+      wareInfo: {
+        category_id1: '16750', category_id2: '16753', category_id: '16783', brand_id: '155472',
+        model: '护手霜/手膜/手部精华', length: '116', width: '60', height: '30', weight: '0.1',
+        sale_attributes: '[{"saleName":"规格","saleValue":"【微醺】葡萄+草莓香50ml*2"}]',
+      },
+    }),
+    edits: PRICES,
+    settings,
+    template: handTpl,
+  });
+  assert.equal(hand.ready, true, JSON.stringify(hand.issues));
+  assert.equal(byTitle(hand.skuAttrs, '总净含量').value, '100mL');
+
+  // 100215145690：身体乳套装 400+100+30=530ml
+  const lotionSet = buildReview({
+    product: normalizeProduct({
+      ...common,
+      skuId: '100215145690',
+      domTitle: '凡士林密集修护滋润身体乳套装补水保湿持久留香530ml',
+      crumbs: ['个人护理', '身体护理', '身体乳/霜/油/喷雾/素颜霜', '凡士林（Vaseline）'],
+      packList: '凡士林(Vaseline)特润修护清香润肤露400ml；\n凡士林(Vaseline)特润修护清香润肤露100ml；\n凡士林身体乳30ml（香型款式随机）',
+      params: [
+        ['香型', '清香型'], ['功效', '修护 滋润 保湿'], ['保质期', '3年'],
+        ['批准文号/备案编号', '皖G妆网备字2021500974'], ['是否特殊化妆品', '非特殊化妆品'],
+        ['产品（注册/备案）名称', '凡士林®倍护特润修护身体乳清香型'],
+      ],
+      wareInfo: {
+        category_id1: '16750', category_id2: '16753', category_id: '27505', brand_id: '155472',
+        model: '身体乳./霜', length: '210', width: '78', height: '45', weight: '0.53',
+        sale_attributes: '[{"saleName":"规格","saleValue":"【大容量加赠】密集滋润530ml"}]',
+      },
+    }),
+    edits: PRICES,
+    settings,
+    template: lotionTpl,
+  });
+  assert.equal(lotionSet.ready, true, JSON.stringify(lotionSet.issues));
+  assert.equal(byTitle(lotionSet.skuAttrs, '总净含量').value, '530mL');
 });
