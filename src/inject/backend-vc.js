@@ -508,10 +508,14 @@
     const errors = [];
     const nameBox = cellOf(tr, 'Title', 'textarea');
     if (name && nameBox) {
-      commitInput(nameBox, name);
+      const trimmedName = name.trim();
+      const row = trimmedName && trimmedName !== name ? vcSkuTableData()?.[rowIndex] : null;
+      // 京麦会在 input 后延迟去掉首尾空格。通过行数据保留手填名称中品牌后的分隔空格。
+      if (row) row.skuName = name;
+      else commitInput(nameBox, name);
       await sleep(300);
-      const data = vcSkuTableData();
-      if (nameBox.value !== name || (data?.[rowIndex] && data[rowIndex].skuName !== name)) errors.push('商品名称没有写进去');
+      const writtenRow = vcSkuTableData()?.[rowIndex];
+      if (nameBox.value !== name || (writtenRow && writtenRow.skuName !== name)) errors.push('商品名称没有写进去');
     } else if (name) errors.push('找不到商品名称输入框');
     const shortBox = shortTitle && cellOf(tr, 'VcShortTitle');
     if (shortBox) {
