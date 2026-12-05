@@ -62,8 +62,9 @@ test('reviewTemplate：按源商品类目（三级、四级都行）自动找模
 
 test('选模板：存成编辑里的类目ID路径，不是末级的三级类目带上选的四级类目；选“自动”清掉手动类目', () => {
   const choices = templateChoices(catalog).flatMap((g) => g.options);
-  assert.equal(choices.length, 669, '215 个末级三级类目和 454 个四级类目');
+  assert.equal(choices.length, 670, '216 个末级三级类目和 454 个四级类目');
   assert.ok(choices.some((o) => o.value === '15908:44478' && o.label === '抽纸 > 悬挂式抽纸'));
+  assert.ok(choices.some((o) => o.value === '16785:16785' && o.label === '足膜'));
   const before = { title: 'x' };
   const picked = applyTemplateChoice(before, catalog, '15908:44478');
   assert.deepEqual(picked.cateList, ['15901', '15902', '15908', '44478']);

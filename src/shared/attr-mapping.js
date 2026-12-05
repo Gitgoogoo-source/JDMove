@@ -266,13 +266,13 @@ function guessContainers(product) {
     .filter((c, i, all) => all.findIndex((x) => x.value === c.value) === i);
 }
 
-/** 源页面没有产地时：标题/参数里出现选项中的国家就用它；有“进口”字样但看不出国家则不填；否则按国产处理 */
+/** 源页面没有产地时，优先用标题或参数里明确出现的国家。只有必填产地才沿用国产兜底。 */
 function guessOrigin(attr, product) {
   if (!product?.title) return null;
   const text = [product.title, product.brand?.name, ...(product.params ?? []).map((p) => p.value)].join(' ');
   const country = (attr.options ?? []).find((o) => o.label.length >= 2 && !OTHER_LABELS.has(o.label) && text.includes(o.label));
   if (country) return { value: country.label, from: `标题/参数(${country.label})` };
-  if (IMPORT_HINT_RE.test(text)) return null;
+  if (!attr.required || IMPORT_HINT_RE.test(text)) return null;
   return { value: '中国大陆', from: '源页面无产地，按国产处理' };
 }
 

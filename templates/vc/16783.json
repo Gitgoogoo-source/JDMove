@@ -20,7 +20,7 @@
   "interpretation": "该类目经营手部护理品类商品，包含：护手霜、手膜、手部精华、手部磨砂膏、手部修复霜等，该类目为实物类目，仅能挂靠实物商品；\n美妆品牌/欧舒丹品牌护手霜商品，请发布至【美妆护肤>身体护肤>护手霜】类目；",
   "publishCategoryId": "16783",
   "publishCategoryName": "护手霜/手膜/手部精华",
-  "capturedAt": "2026-11-09T12:39:22.978Z",
+  "capturedAt": "2026-12-05T07:48:18.218Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -34,7 +34,8 @@
       "type": "ShopTitle",
       "required": true,
       "placeholder": "此标题仅用于批量生成表格中的【商品名称】，列表页SKU展开后显示【商品名称】，没展开显示这个商品标题",
-      "maxLength": 60
+      "maxLength": 60,
+      "distZhChar": true
     },
     {
       "field": "brandId",
@@ -746,6 +747,23 @@
   ],
   "productProps": [
     {
+      "field": "191203",
+      "title": "是否消字号商品",
+      "type": "ShopAttrSelect",
+      "required": true,
+      "options": [
+        {
+          "label": "消字号",
+          "value": "987905"
+        },
+        {
+          "label": "非消字号",
+          "value": "987899"
+        }
+      ],
+      "group": "必填属性"
+    },
+    {
       "field": "158835",
       "title": "保质期",
       "type": "ShopAttrMultiInputUnit",
@@ -765,23 +783,6 @@
             "个月",
             "年"
           ]
-        }
-      ],
-      "group": "必填属性"
-    },
-    {
-      "field": "191203",
-      "title": "是否消字号商品",
-      "type": "ShopAttrSelect",
-      "required": true,
-      "options": [
-        {
-          "label": "消字号",
-          "value": "987905"
-        },
-        {
-          "label": "非消字号",
-          "value": "987899"
         }
       ],
       "group": "必填属性"
@@ -840,7 +841,13 @@
       "title": "商品名称",
       "type": "SkuTitle",
       "required": true,
-      "maxLength": 60
+      "maxLength": 60,
+      "distZhChar": true
+    },
+    {
+      "field": "skuSpuKeyAttrVal",
+      "title": "标准产品关键属性",
+      "type": "ShopSkuSpuKeyAttribute"
     },
     {
       "field": "skuProps",
@@ -875,6 +882,11 @@
       "title": "图片设置",
       "type": "ImgAll",
       "required": true
+    },
+    {
+      "field": "ggtImage",
+      "title": "规格图",
+      "type": "ShopPrefillImage"
     }
   ],
   "skuProps": [

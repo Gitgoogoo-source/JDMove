@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { findCatalogTemplate, findVcTemplateEntry, vcLeafTemplate, vcTemplateAttrs, vcTemplateCategory, vcTemplateFieldLimits, vcTemplateLimits, vcTemplateRequired } from '../src/shared/vc-templates.js';
+import { findCatalogTemplate, findVcTemplateEntry, vcLeafTemplate, vcTemplateAttrs, vcTemplateCategory, vcTemplateFieldLimits, vcTemplateLimits, vcTemplateRequired, vcTemplateSkuAttrs } from '../src/shared/vc-templates.js';
 import { buildVcPublishPlan, vcPreflight } from '../src/shared/vc-plan.js';
 import { mergeSettings } from '../src/shared/settings.js';
 
 const read = (f) => JSON.parse(fs.readFileSync(new URL(`../templates/vc/${f}`, import.meta.url), 'utf8'));
 const index = read('index.json');
 
-test('模板目录覆盖 315 个三级类目，文件和已录制的末级类目对应', () => {
-  assert.equal(index.templates.length, 315);
+test('模板目录覆盖 316 个三级类目，文件和已录制的末级类目对应', () => {
+  assert.equal(index.templates.length, 316);
   assert.equal(new Set(index.templates.map((e) => e.categoryId)).size, index.templates.length);
   const roots = new Set(index.templates.map((e) => e.path.split(' > ')[0]));
   assert.deepEqual([...roots].sort(), ['个人护理', '休闲食品', '家庭清洁/纸品', '母婴', '水饮冲调', '粮油调味'].sort());
@@ -32,6 +32,22 @@ test('其他一级类目也能按类目ID找到模板（牙膏、洗衣液、薯
 });
 
 const catalog = { entries: index.templates, byId: new Map(index.templates.map((e) => [e.categoryId, read(e.file)])) };
+
+test('身体乳的保质期在 SKU 属性里，足膜匹配自己的发布页模板', () => {
+  const lotion = findCatalogTemplate(catalog, ['16750', '16753', '27505']);
+  assert.ok(!vcTemplateAttrs(lotion).some((a) => a.title === '保质期'));
+  const lotionAttrs = vcTemplateSkuAttrs(lotion);
+  assert.ok(lotionAttrs.some((a) => a.title === '保质期' && a.required));
+  assert.deepEqual(lotionAttrs.find((a) => a.title === '是否特殊化妆品').options.map((o) => o.label), [
+    '特殊化妆品', '非特殊化妆品', '跨境商品',
+  ]);
+
+  const foot = findCatalogTemplate(catalog, ['16750', '16753', '16785']);
+  assert.equal(foot.publishCategoryId, '16785');
+  assert.deepEqual(vcTemplateRequired(foot).productProps, ['保质期', '类别']);
+  const netContent = vcTemplateSkuAttrs(foot).find((a) => a.title === '总净含量');
+  assert.deepEqual(netContent.segments[0].units, ['ml', 'g', '片']);
+});
 
 test('新录制的婴童洗护模板覆盖实际末级类目，其他子类目不套用此模板', () => {
   const path = ['1319', '1527'];

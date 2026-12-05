@@ -93,6 +93,15 @@ test('buildPropPlan reports missing required attributes', () => {
   assert.deepEqual(plan.values, {});
 });
 
+test('缺少依据时选填产地留空，保留明确的源产地和设置值', () => {
+  const origin = { field: '129005', title: '产地', kind: 'select', options: [opt('中国大陆', '1'), opt('比利时', '2')] };
+  const product = { title: '烟酰胺润养修护足膜', params: [{ name: '类别', value: '足膜' }] };
+  assert.deepEqual(buildPropPlan([origin], product).values, {});
+  assert.deepEqual(buildPropPlan([{ ...origin, required: true }], product).values, { 129005: '1' });
+  assert.deepEqual(buildPropPlan([origin], { ...product, title: '比利时足膜' }).values, { 129005: '2' });
+  assert.deepEqual(buildPropPlan([origin], product, { defaults: { 产地: '中国大陆' } }).values, { 129005: '1' });
+});
+
 test('有相反选项的化妆品分类必须按明确的选项名称填写', () => {
   const title = '是否儿童化妆品';
   const kind = { field: 'child', title, kind: 'select', required: true, options: [opt('儿童化妆品', '1'), opt('非儿童化妆品', '2')] };

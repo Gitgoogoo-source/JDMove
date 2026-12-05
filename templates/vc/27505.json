@@ -20,7 +20,7 @@
   "interpretation": "该类目经营身体乳/霜/油/素颜霜类及对应妆字号喷雾类商品，如身体乳、身体霜、身体素颜霜、身体防晒素颜霜、身体精油、身体保湿喷雾、身体祛痘喷雾。该类目为实物类目，仅能挂靠实物商品。",
   "publishCategoryId": "27505",
   "publishCategoryName": "身体乳/霜/油/喷雾/素颜霜",
-  "capturedAt": "2026-11-09T12:39:12.890Z",
+  "capturedAt": "2026-12-05T07:48:19.800Z",
   "baseFields": [
     {
       "field": "aiRecImages",
@@ -34,7 +34,8 @@
       "type": "ShopTitle",
       "required": true,
       "placeholder": "此标题仅用于批量生成表格中的【商品名称】，列表页SKU展开后显示【商品名称】，没展开显示这个商品标题",
-      "maxLength": 60
+      "maxLength": 60,
+      "distZhChar": true
     },
     {
       "field": "brandId",
@@ -745,29 +746,6 @@
   ],
   "productProps": [
     {
-      "field": "242326",
-      "title": "保质期",
-      "type": "ShopAttrMultiInputUnit",
-      "required": true,
-      "options": [
-        {
-          "label": "",
-          "value": ""
-        }
-      ],
-      "segments": [
-        {
-          "name": "",
-          "units": [
-            "天",
-            "个月",
-            "年"
-          ]
-        }
-      ],
-      "group": "必填属性"
-    },
-    {
       "field": "304001",
       "title": "适用季节",
       "type": "ShopAttrSelect",
@@ -835,7 +813,8 @@
       "title": "商品名称",
       "type": "SkuTitle",
       "required": true,
-      "maxLength": 60
+      "maxLength": 60,
+      "distZhChar": true
     },
     {
       "field": "skuSpuKeyAttrVal",
@@ -875,6 +854,11 @@
       "title": "图片设置",
       "type": "ImgAll",
       "required": true
+    },
+    {
+      "field": "ggtImage",
+      "title": "规格图",
+      "type": "ShopPrefillImage"
     }
   ],
   "skuProps": [
@@ -889,12 +873,12 @@
           "value": "987837"
         },
         {
-          "label": "非妆字号",
-          "value": "1502718"
-        },
-        {
           "label": "非特殊化妆品",
           "value": "987851"
+        },
+        {
+          "label": "跨境商品",
+          "value": "4402496"
         }
       ],
       "group": "必填属性"
@@ -1013,6 +997,29 @@
         {
           "label": "美容修饰",
           "value": "2160831"
+        }
+      ],
+      "group": "必填属性"
+    },
+    {
+      "field": "242326",
+      "title": "保质期",
+      "type": "ShopAttrMultiInputUnit",
+      "required": true,
+      "options": [
+        {
+          "label": "",
+          "value": ""
+        }
+      ],
+      "segments": [
+        {
+          "name": "",
+          "units": [
+            "天",
+            "个月",
+            "年"
+          ]
         }
       ],
       "group": "必填属性"
